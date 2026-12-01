@@ -716,7 +716,7 @@ class TemplateDesigner(QMainWindow):
         tb.addSeparator()
         act("📄 תבנית חדשה", self.new_template, "תבנית חדשה בפרופיל הנבחר")
         act("📂 טען תבנית", self.open_template, "טען תבנית JSON")
-        act("💾 שמור תבנית", lambda: self.save(), "שמור כתבנית JSON ל-assets/templates (Ctrl+S)")
+        act("💾 שמור תבנית", lambda: self.save(), "שמור כתבנית JSON בתיקיית התבניות שלך (Ctrl+S)")
         act("⚡ ייצא לשימוש מיידי", lambda: self.export_to_main(), "מרנדר את המסגרת ומפעיל אותה בחלון הראשי")
         act("📤 ייצא PNG…", lambda: self.export_png(), "שמור מסגרת PNG למיקום לבחירתך")
 
@@ -983,7 +983,9 @@ class TemplateDesigner(QMainWindow):
 
     def save(self, path: str | Path | None = None) -> Path | None:
         if path is None:
-            if self.path is None:
+            # a bundled sample is read-only (Program Files / the app bundle; an update replaces it) –
+            # saving it is "save as" into the user's templates folder
+            if self.path is None or _is_bundled(self.path):
                 chosen, _ = QFileDialog.getSaveFileName(self, "שמור תבנית", str(self._default_path(".json")),
                                                         "Template (*.json)")
                 if not chosen:

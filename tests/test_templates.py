@@ -32,7 +32,7 @@ def check(cond, msg):
 def make_sample() -> Template:
     """The bundled sample: 7.5x10, two photo windows, Hebrew title + date."""
     t = Template.new("7.5x10", "דוגמה – חתונה", slot_preset=None)
-    W, H = t.canvas.width, t.canvas.height          # 886 x 1181
+    W = t.canvas.width                              # 886 (× 1181)
     t.canvas.bg_color = "#F6EFE6FF"
     m, gap = 44, 24
     slot_w = (W - 2 * m - gap) // 2
@@ -126,7 +126,7 @@ def _run() -> int:
 
     print("5) Designer (headless)")
     from PyQt6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(sys.argv)  # noqa: F841 – keeps the QApplication alive
     from magnetstudio.core.settings import load_settings
     from magnetstudio.ui.designer import SlotItem, TemplateDesigner, TextItem
     from magnetstudio.ui.main_window import MainWindow
@@ -172,3 +172,21 @@ def _run() -> int:
 def test_templates():
     """Scenario test – every ✔/✘ line is printed; pytest shows them when a check fails."""
     assert _run() == 0, f"{failures} check(s) failed – see the ✘ lines in the captured output"
+
+
+def test_saving_a_bundled_sample_never_writes_into_the_app(qapp, monkeypatch, tmp_path):
+    """Regression: Ctrl+S on a bundled sample overwrote magnetstudio/assets (read-only when installed,
+    replaced by every update) – it must become 'save as' into the user's templates folder."""
+    from PyQt6.QtWidgets import QFileDialog
+    from magnetstudio import paths
+    from magnetstudio.ui import designer as dz
+    before = SAMPLE.read_bytes()
+    d = dz.TemplateDesigner(load_template(SAMPLE), SAMPLE)
+    target = paths.user_templates_dir() / "my_copy.json"
+    asked = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                        staticmethod(lambda *a, **k: (asked.append(a[2]) or str(target), "")))
+    saved = d.save()
+    assert asked and str(paths.user_templates_dir()) in asked[0], "suggests the user's folder"
+    assert saved == target and target.exists() and SAMPLE.read_bytes() == before
+    d.close()

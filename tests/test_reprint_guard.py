@@ -140,3 +140,24 @@ def test_no_photo_twice_in_one_print_cycle(qapp, tmp_path):
     finally:
         release.set()
         win.close()
+
+
+def test_enlargement_printed_count_is_not_doubled(qapp, tmp_path, monkeypatch):
+    import magnetstudio.ui.main_window as mw
+    from tests.test_main_screen import FakePreview
+    monkeypatch.setattr(mw, "PrintPreviewDialog", FakePreview)
+    FakePreview.select = None
+    win = _window({"output_folder": str(tmp_path / "out")})
+    try:
+        item = win.add_photo(_photos(tmp_path, 1)[0], "manual", select=False)
+        win._set_starred(item.id, True)
+        win._set_view("enlarge")
+        win.print_btn.click()
+        assert _wait(lambda: win._enlarge_printed.get(item.id) == 1 and not win.queue.is_busy)
+        win._set_starred(item.id, False)
+        win._set_starred(item.id, True)                    # star again in the same session
+        badge = win.enlarge_view.grid.cards[item.id].badge.text()
+        assert "×1" in badge and "×2" not in badge, badge
+        assert win._was_printed(item.id, "enlarge") == 1
+    finally:
+        win.close()

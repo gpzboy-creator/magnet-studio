@@ -104,3 +104,22 @@ def test_no_frame_without_an_event_date(qapp, tmp_path):
         assert asked and win.settings["event_date"] == "7.7.2027"
     finally:
         win.close()
+
+
+def test_live_queue_prints_ask_for_the_date_too(qapp, tmp_path):
+    """Space / the card's print button / +1 copy print with the frame as well – same date check."""
+    win = _window({"output_folder": str(tmp_path / "out"), "frame": str(OLIVE), "event_date": "13.8.2026"})
+    try:
+        assert win.frame_box.currentData() == str(OLIVE)
+        asked = []
+        win._ask_event_date = lambda frame=None: asked.append(frame) or None      # cancel
+        item = win.add_photo(_photos(tmp_path, 1)[0], "manual")
+        win._print_item(item.id)
+        win._add_copy(item.id)
+        win._on_keyboard_print(item.id, False)
+        assert len(asked) == 3 and not win.queue.is_busy and item.copies_printed == 0
+        win._ask_event_date = lambda frame=None: "2.9.2027"
+        win._print_item(item.id)
+        assert _wait(lambda: item.copies_printed >= 1) and win.settings["event_date"] == "2.9.2027"
+    finally:
+        win.close()
