@@ -50,13 +50,21 @@ jobs:
           path: ${{ matrix.asset }}
           retention-days: 14
 
-  # Separate job: test results on Windows/Mac never hold back the download.
+  # Tests gate the release: a new download is published only when the Windows tests pass (Shahar's event
+  # PC) – otherwise the launcher keeps running the last good build. macOS tests report but don't block
+  # (GitHub sometimes has no free Mac runner).
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include:
+          - os: windows-latest
+            blocking: true
+          - os: macos-latest
+            blocking: false
+    name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ !matrix.blocking }}
     timeout-minutes: 20
     env:
       QT_QPA_PLATFORM: offscreen
@@ -72,10 +80,10 @@ jobs:
         run: python -m pytest -v --timeout=240 -o faulthandler_timeout=230
 
   release:
-    # Publishes whatever built. A platform whose build failed (e.g. GitHub had no free Mac runner)
-    # keeps its previous download – the release is updated, never wiped.
-    needs: build
-    if: ${{ always() }}
+    # Publishes whatever built – but only after the Windows tests passed. A platform whose build failed
+    # (e.g. GitHub had no free Mac runner) keeps its previous download – the release is updated, never wiped.
+    needs: [build, test]
+    if: ${{ always() && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

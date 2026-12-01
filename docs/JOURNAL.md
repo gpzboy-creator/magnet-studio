@@ -17,7 +17,10 @@ Mac arm64: macOS 11+, install name `libfribidi.dylib`), מאמת ש-Pillow מד�
 `magnetstudio/_native.py` טוען את הספרייה ב-`__init__` של החבילה, לפני Pillow – וכך החיפוש של Pillow ("fribidi-0" /
 "libfribidi.dylib") מוצא אותה. נכלל אוטומטית ב-build (assets) ובהרצה מהריפו. בדיקה חדשה `test_native` (raqm חייב
 להיות פעיל ב-Windows/Mac). גם: `test_persistence` – ה-stdout של תהליך-בן ב-Windows הוא cp1252, עברית לא הודפסה.
-**פתוח:** Mac עם מעבד Intel – אין FriBiDi מצורף (נשאר basic). אם ה-CI ירוק – להפוך את הבדיקות לחוסמות.
+**תוצאה:** CI ירוק לראשונה ב-Windows וב-Mac (49/49; הבדיקה האחרונה – "padding matters" – הותאמה: היא צריכה גופן
+עם מטריקות צפופות כמו FreeSerif, Times New Roman לא מתאים).
+**בדיקות חוסמות:** `release` תלוי עכשיו ב-`test` – הורדה חדשה רק אם Windows עבר (Mac עם continue-on-error).
+**פתוח:** Mac עם מעבד Intel – אין FriBiDi מצורף (נשאר basic).
 
 ### 1.12.2026 (המשך) – מ-MagnetOti: מסך הגדלות, Gamma, מאפייני מדפסת
 **רקע:** שחר: "בצע – דברים מ-MagnetOti שדחינו". לפי הצפייה ב-25.11 (REFERENCE-MAGNETOTI.md › סעיפים 5, 9, 1).

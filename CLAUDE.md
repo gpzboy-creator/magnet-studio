@@ -159,12 +159,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 `MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך) ·
 `MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` (רק "שמירה ל-PDF"; הבדיקות תמיד – מדפסת ברירת מחדל ב-CI נתקעת על דיאלוג).
 
-## סטטוס ומה הלאה (עודכן 1.12.2026, ערב)
+## סטטוס ומה הלאה (עודכן 1.12.2026)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-48 בדיקות עוברות (Linux). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+49 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -191,8 +191,9 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
    10x15 (2 בדף). לבדוק ש-Gamma באמת מתקן את ההדפסה מול MagnetOti (אותו ערך → אותה תוצאה?).
 1. ~~ניקוד עברי ב-Windows/Mac~~ – תוקן 1.12: הסיבה הייתה ש-libraqm של Pillow כבוי בלי FriBiDi (הניקוד זז, לא נחתך).
-   FriBiDi מצורף ונטען לפני Pillow. אם ה-CI ירוק בשלוש המערכות – להפוך את הבדיקות לחוסמות (סעיף 4).
+   FriBiDi מצורף ונטען לפני Pillow. CI ירוק ב-Windows, Mac ו-Linux (49 בדיקות).
 2. לפתוח את התצוגה החיה ב-Codespaces בפעם הראשונה ולוודא שעולה (setup.sh לא נבדק ב-Codespaces אמיתי; הקלדה בעברית ב-noVNC).
    אחר כך: להריץ על Windows/Mac אמיתי ולבדוק עם מדפסת אמיתית באירוע ניסיון.
 3. אייקון לאפליקציה (`.ico` / `.icns`) + חתימה (macOS notarization) + installer (Inno Setup / DMG).
-4. CI קיים (`.github/workflows/build.yml`); אחרי התיקונים – להפוך את הבדיקות לחוסמות.
+4. ~~בדיקות חוסמות~~ – 1.12: השחרור "latest" מתפרסם רק אם הבדיקות ב-Windows עברו (Mac – מדווח, לא חוסם).
+   בדיקה שנכשלה = אין הורדה חדשה, המפעיל ממשיך עם הגרסה הטובה האחרונה. לבדוק מה נכשל: Actions › Build app.
