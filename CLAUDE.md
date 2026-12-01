@@ -48,6 +48,7 @@ run.bat / run.command / run.sh   הרצה מהריפו בלי התקנה (.venv 
 launcher/               MagnetStudio.bat / .command – מפעיל שמוריד את ה-build האחרון מהשחרור ומפעיל
 .devcontainer/          Codespaces: התוכנה בענן בלשונית דפדפן (live.py, setup.sh, start.sh, LIVE.md)
 packaging/              magnetstudio.spec + build.py (PyInstaller) + launcher.py + ensure_env.py
+tools/stress_test.py    מבחן עומס: מהירות, זיכרון, דליפות, קפיאות UI (גם --old-pc) – PASS/FAIL מול מחשב ישן
 magnetstudio/
   __init__.py           __version__ + טעינת FriBiDi (לפני Pillow)
   _native.py            FriBiDi מצורף → libraqm של Pillow פעיל ב-Windows/Mac (ניקוד עברי במקום הנכון)
@@ -55,13 +56,14 @@ magnetstudio/
   paths.py              כל מיקום קובץ: משאבים מצורפים (לקריאה) מול תיקיות משתמש (platformdirs)
   core/                 Python טהור – בלי Qt
     sizes.py            גדלים והמרות ס"מ↔פיקסלים
-    image_processor.py  טעינה (EXIF) וחיתוך לגודל היעד
+    image_processor.py  load_image(path, min_size) – EXIF, פענוח JPEG מוקטן (≥2× ההדפסה); חיתוך לגודל היעד
+    memory.py           release_free_memory() – malloc_trim אחרי עבודה גדולה (Linux; no-op ב-Windows/Mac)
     framer.py           render_magnet: חיתוך → שיפור → מסגרת PNG / תבנית JSON
     templates.py        מודל תבנית, JSON, רינדור Pillow
     fonts.py            רישום גופנים: סריקה, מיפוי משפחה→קובץ ל-Pillow, הורדת חבילת ברירת מחדל
     ai_enhancer.py      LUT מקומי + Gemini (enhance_local / enhance_cloud / enhance)
     layout.py           פריסת A4 (best-fit)
-    print_jobs.py       PrintJob (iter_pages – בנייה בזרם), PrintMode, build_pages, save_print_file (בלי Qt)
+    print_jobs.py       PrintJob (iter_pages – בנייה בזרם, skipped), PrintMode, build_pages, PageFile, save_print_file
     watcher.py          מעקב תיקייה (watchdog): created + moved, כל קובץ פעם אחת, מחכה שהתמונה שלמה
     print_history.py    מה הודפס בעבר (גם בין הפעלות): נתיב+גודל+זמן שינוי → מגנטים / הגדלות
     settings.py         הגדרות: שמירה אטומית, טעינה בטוחה
@@ -114,6 +116,13 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
   הגדלה עם מסגרת (`meta["framed"][i]`): `framer.render_enlargement` מגדיל את המגנט הממוסגר כולו באותו יחס וממרכז על
   דף לבן – לא למתוח מסגרת PNG ליחס אחר.
 - סדר עיבוד: טעינה → חיתוך לגודל הדפסה → שיפור (enhancer) → מסגרת/תבנית.
+- **ביצועים (מחשב ישן):** תמונות נטענות רק דרך `load_image(path, min_size)` – עם `min_size` (גודל ההדפסה) JPEG מפוענח
+  מוקטן; להדפסה oversample=2 (אותה איכות), לתצוגה 1. אין פענוח תמונות ב-GUI thread (גם לא לכרטיס) – רק ב-
+  `ThumbnailRenderer`. תמונות ממוזערות בגודל המוצג (`PhotoGrid.thumb_px`). "בחר דפים" – דפים בדיסק (`PageFile`,
+  `job.scratch_dir`, נמחק בסוף). Event filter ברמת האפליקציה – רק כשהתור החי פתוח. אחרי שינוי שנוגע במהירות/זיכרון:
+  `python tools/stress_test.py` (+ `--old-pc` ב-Linux).
+- **תמונה שלא נקראת באצווה** (פגומה / חתוכה / חסרה) – מדולגת (`PrintJob.skipped`), השאר מודפסות; הכרטיס FAILED עם סיבה,
+  לא נספר ולא נרשם בהיסטוריה. תמונה בודדת שנכשלת – העבודה נכשלת.
 - תבנית – שכבות: רקע → שכבות z<0 → חלונות תמונה (שקופים) → שכבות z≥0 → קרדיט צלם
   (תמיד עליון; מסובב ב-transpose מדויק, בלי resampling).
 - JSON: `load_frame` / `save_frame` לתבנית בודדת או לזוג; `load_template` על זוג מחזיר גרסה אחת.
@@ -178,12 +187,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 `MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך) ·
 `MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` (רק "שמירה ל-PDF"; הבדיקות תמיד – מדפסת ברירת מחדל ב-CI נתקעת על דיאלוג).
 
-## סטטוס ומה הלאה (עודכן 1.12.2026)
+## סטטוס ומה הלאה (עודכן 1.12.2026, לילה)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-76 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+86 בדיקות עוברות (Linux; CI – Windows ו-Mac). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -215,8 +224,13 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 **סקירה שלישית (1.12):** קוד מת הוסר (~170 שורות, כולל `enhancement_worker.py`), 3 באגים (שמירת תבנית מובנית לתוך
 התוכנה, הדפסה מהתור החי בלי בדיקת תאריך, ספירה כפולה בהגדלות), `main_window.py` פוצל ל-mixins. 76 בדיקות.
 
+**יציבות / מחשב ישן (1.12, לילה):** `tools/stress_test.py` + 10 תיקונים (ARCHITECTURE.md › ביצועים): הוספת תמונות בלי
+קפיאה (119→2.4ms לתמונה), פענוח JPEG מוקטן (הדפסה פי ~1.6 מהר, רבע זיכרון, אותה איכות), "בחר דפים" בדיסק (75 דפים:
+1.1GB→300MB), תמונה פגומה באצווה לא עוצרת הדפסה, תמונות 200MP, אין דליפות. 300 תמונות: שיא 474MB בהדפסה.
+
 **הבא בתור (הצעות):**
-0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
+0. שחר: להריץ `python tools/stress_test.py` על המחשב של האירועים (Windows) ולשלוח את הסיכום.
+   להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
    10x15 (2 בדף). לבדוק ש-Gamma באמת מתקן את ההדפסה מול MagnetOti (אותו ערך → אותה תוצאה?).
 1. ~~ניקוד עברי ב-Windows/Mac~~ – תוקן 1.12: הסיבה הייתה ש-libraqm של Pillow כבוי בלי FriBiDi (הניקוד זז, לא נחתך).
    FriBiDi מצורף ונטען לפני Pillow. CI ירוק ב-Windows, Mac ו-Linux (49 בדיקות).
