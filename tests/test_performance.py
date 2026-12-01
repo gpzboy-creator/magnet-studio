@@ -1,0 +1,226 @@
+"""Speed / memory guards (stress test 1.12: tools/stress_test.py):
+- JPEG photos are decoded at a reduced scale that still leaves 2× the print's pixels – same print.
+- PNG frames are decoded once, and again when the file changes.
+- The print preview keeps pages on disk (PageFile), lossless, and the files are deleted afterwards.
+- Grid: adding a card doesn't re-layout every card; thumbnails are rendered at the shown size.
+- The app-wide key filter is installed only while the live queue is open.
+"""
+import os
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from test_main_screen import FakePreview, _photos, _wait, _window
+
+
+def _camera_jpeg(path: Path, w=6000, h=4000, rotate=False) -> str:
+    """A big JPEG with real detail (so a reduced decode would show), optionally EXIF-rotated (portrait)."""
+    rng = np.random.default_rng(3)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    a = np.stack([x / w * 180 + 40, y / h * 160 + 50, 120 + 60 * np.sin(x / 37) * np.cos(y / 53)], -1)
+    a += rng.normal(0, 6, (h, w, 3))
+    img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8))
+    if rotate:
+        exif = Image.Exif()
+        exif[0x0112] = 6                       # camera held upright: stored landscape, shown portrait
+        img.save(path, quality=92, exif=exif)
+    else:
+        img.save(path, quality=92)
+    return str(path)
+
+
+def _psnr(a: Image.Image, b: Image.Image) -> float:
+    x, y = np.asarray(a, dtype=np.float32), np.asarray(b, dtype=np.float32)
+    return 10 * np.log10(255 ** 2 / max(1e-9, ((x - y) ** 2).mean()))
+
+
+def test_reduced_decode_keeps_print_quality(tmp_path):
+    from magnetstudio.core.framer import render_magnet
+    from magnetstudio.core.image_processor import fit_to_size, load_image
+    from magnetstudio.core.sizes import get_size
+    for rotate in (False, True):
+        p = _camera_jpeg(tmp_path / f"cam{rotate}.jpg", rotate=rotate)
+        need = get_size("7.5x10").size_px
+        small = load_image(p, need)
+        assert small.mode == "RGB"
+        assert (small.width > small.height) == (not rotate), "EXIF rotation still applied"
+        assert min(small.size) >= 2 * min(need) and max(small.size) >= 2 * max(need), small.size
+        assert small.width * small.height <= 6000 * 4000 // 4, "24 MP decoded at 1/2"
+        full = fit_to_size(load_image(p), get_size("7.5x10"))
+        magnet = render_magnet(p, "7.5x10")
+        assert magnet.size == full.size
+        assert _psnr(magnet, full) > 45, "the print looks the same as from a full decode"
+    # PNG (no DCT scaling) and small JPEGs are decoded whole
+    png = tmp_path / "a.png"
+    Image.new("RGB", (900, 700), "red").save(png)
+    assert load_image(png, (886, 1181)).size == (900, 700)
+
+
+def test_preview_decode_is_small_and_fast(tmp_path):
+    from magnetstudio.core.framer import render_magnet_preview
+    p = _camera_jpeg(tmp_path / "cam.jpg")
+    render_magnet_preview(p, "7.5x10", max_side=240)
+    t = time.perf_counter()
+    out = render_magnet_preview(p, "7.5x10", max_side=240)
+    assert max(out.size) == 240
+    assert time.perf_counter() - t < 2.0
+
+
+def test_png_frame_cached_and_reloaded_when_changed(tmp_path):
+    from magnetstudio.core import framer
+    frame = tmp_path / "f.png"
+    Image.new("RGBA", (886, 1181), (255, 0, 0, 255)).save(frame)
+    photo = Image.new("RGB", (886, 1181), "white")
+    framer._frame_png.cache_clear()
+    assert framer.apply_frame(photo, frame).getpixel((5, 5)) == (255, 0, 0)
+    framer.apply_frame(photo, frame)
+    assert framer._frame_png.cache_info().hits >= 1, "decoded once, not per magnet"
+    time.sleep(0.01)
+    Image.new("RGBA", (886, 1181), (0, 0, 255, 255)).save(frame)
+    os.utime(frame, ns=(time.time_ns(), time.time_ns() + 10**9))
+    assert framer.apply_frame(photo, frame).getpixel((5, 5)) == (0, 0, 255), "edited frame is used"
+
+
+def test_page_files_lossless_and_cleaned(tmp_path):
+    from magnetstudio.core.print_jobs import PageFile, PrintJob, PrintMode, clean_page_cache, open_page
+    from magnetstudio.services.page_builder import build_job_pages
+    paths = _photos(tmp_path, 5)
+    job = PrintJob(mode=PrintMode.SHEET, printer_name="x", photo_paths=paths, magnet_size="7.5x10",
+                   photo_copies=[1] * 5, layout_opts={"rows": 2, "cols": 2})
+    mem, _ = build_job_pages(job)
+    disk, owners = build_job_pages(job, spill_dir=tmp_path / "spill")
+    assert len(disk) == len(mem) == 2 and all(isinstance(p, PageFile) for p in disk)
+    assert all(Path(p.path).is_file() for p in disk) and all(max(p.thumb.size) <= 720 for p in disk)
+    for a, b in zip(mem, disk, strict=True):
+        assert np.array_equal(np.asarray(a), np.asarray(open_page(b))), "lossless: the previewed page is printed"
+    # startup cleanup: old folders go, recent ones (another running copy) stay
+    old, new = tmp_path / "cache" / "old", tmp_path / "cache" / "new"
+    old.mkdir(parents=True)
+    new.mkdir()
+    os.utime(old, (time.time() - 5 * 3600,) * 2)
+    assert clean_page_cache(tmp_path / "cache") == 1 and not old.exists() and new.exists()
+
+
+def test_preview_pages_on_disk_deleted_after_print_and_cancel(qapp, tmp_path, monkeypatch):
+    import magnetstudio.ui.main_window as mw
+    from magnetstudio import paths
+    monkeypatch.setattr(mw, "PrintPreviewDialog", FakePreview)
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 1})
+    try:
+        for p in _photos(tmp_path, 5):
+            win.add_photo(p, "manual", select=False)
+        cache = paths.page_cache_dir()
+        # cancel → the page files are deleted at once
+        FakePreview.select, FakePreview.action = None, "print"
+        monkeypatch.setattr(FakePreview, "exec", lambda self: False)
+        win._print_all("preview")
+        assert _wait(lambda: win._builder is None, 60)
+        assert not any(cache.glob("*/*.png")), "cancelled preview leaves no files"
+        # print the chosen pages → read from disk by the print worker, deleted when the job is done
+        monkeypatch.setattr(FakePreview, "exec", lambda self: True)
+        FakePreview.select = [1]
+        win._print_lock_until = 0
+        win._print_all("preview")
+        assert _wait(lambda: win._builder is None and not win.queue.is_busy and win.queue.active_job is None, 60)
+        from magnetstudio.core.print_jobs import PageFile
+        assert all(isinstance(p, PageFile) for p in FakePreview.last.pages)
+        assert len(list((tmp_path / "out").glob("*.pdf"))) == 1
+        assert not any(cache.glob("*/*.png")), "printed pages are deleted"
+    finally:
+        FakePreview.select = None
+        win.close()
+
+
+def test_grid_add_is_incremental_and_thumbs_sized_to_cards(qapp, tmp_path):
+    win = _window({"start_copies": 0})
+    try:
+        win.resize(1200, 800)
+        win.show()
+        items = [win.add_photo(p, "manual", select=False) for p in _photos(tmp_path, 7)]
+        g = win.grid
+        cols = g._cols
+        assert cols > 0
+        for n, item in enumerate(items):                          # every card in its own place, in order
+            idx = g.grid.indexOf(g.cards[item.id])
+            assert g.grid.getItemPosition(idx)[:2] == (n // cols, n % cols)
+        assert _wait(lambda: all(c._pix is not None for c in g.cards.values()))
+        side = g.thumb_px()
+        assert side < 300 and all(max(c._pix.width(), c._pix.height()) <= side for c in g.cards.values()), \
+            "rendered at the shown size (not 520 px)"
+        gen = win.thumbs.generation
+        win._zoom_cards(+60)                                      # bigger cards → rendered again, bigger
+        assert g.thumb_px() > side
+        assert _wait(lambda: win.thumbs.generation > gen and all(
+            c._pix is not None and max(c._pix.width(), c._pix.height()) > side for c in g.cards.values()))
+        gen = win.thumbs.generation
+        win._zoom_cards(-60)                                      # smaller → just scaled, no new render
+        _wait(lambda: False, 0.6)
+        assert win.thumbs.generation == gen
+    finally:
+        win.close()
+
+
+def test_key_filter_only_with_live_queue(qapp):
+    win = _window()
+    try:
+        assert not win._key_filter, "live queue closed (default) → no app-wide filter"
+        win._toggle_live_panel(True)
+        assert win._key_filter
+        win._toggle_live_panel(False)
+        assert not win._key_filter
+    finally:
+        win.close()
+
+
+def test_big_photo_limits(tmp_path, monkeypatch):
+    from PIL import Image as PILImage
+
+    from magnetstudio.core import image_processor
+    assert PILImage.MAX_IMAGE_PIXELS >= 150_000_000, "200 MP phone photos (JPEG, decoded at 1/4) are allowed"
+    png = tmp_path / "big.png"
+    PILImage.new("RGB", (1200, 1000)).save(png)
+    monkeypatch.setattr(image_processor, "MAX_FULL_DECODE", 1_000_000)
+    import pytest
+    with pytest.raises(PILImage.DecompressionBombError):
+        image_processor.load_image(png)           # non-JPEG too big to decode whole → refused, clearly
+
+
+def test_unreadable_photo_skipped_in_batch(qapp, tmp_path):
+    """One broken / half-copied photo in "print all" must not stop the others (it stopped the job half-way:
+    pages before it printed, nothing marked as printed → reprinted later)."""
+    from magnetstudio.services.print_queue import Stage
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 1})
+    try:
+        good = _photos(tmp_path, 4)
+        cut = tmp_path / "cut.jpg"
+        data = Path(good[0]).read_bytes()
+        cut.write_bytes(data[: len(data) // 2])                  # copy not finished
+        items = [win.add_photo(p, "manual", select=False) for p in [good[0], str(cut), *good[1:]]]
+        bad = items[1]
+        before = win.queue.total_printed
+        win._print_all("print")
+        assert _wait(lambda: not win.queue.is_busy and win.queue.active_job is None, 60)
+        assert bad.stage == Stage.FAILED and "חתוך" in bad.error, (bad.stage, bad.error)
+        assert all(i.stage == Stage.PRINTED and i.copies_printed == 1 for i in items if i is not bad)
+        assert win.queue.total_printed - before == 4, "the counter counts what printed"
+        assert win.history.count(str(cut)) == 0 and all(win.history.count(p) == 1 for p in good)
+        assert len(list((tmp_path / "out").glob("*.pdf"))) == 1
+    finally:
+        win.close()
+
+
+def test_all_photos_unreadable_fails(tmp_path):
+    import pytest
+
+    from magnetstudio.core.print_jobs import PrintError, PrintJob, PrintMode
+    bad = []
+    for i in range(2):
+        p = tmp_path / f"b{i}.jpg"
+        p.write_bytes(b"nope")
+        bad.append(str(p))
+    job = PrintJob(mode=PrintMode.SHEET, printer_name="x", photo_paths=bad, magnet_size="7.5x10",
+                   photo_copies=[1, 1], layout_opts={"rows": 2, "cols": 2})
+    with pytest.raises(PrintError):
+        list(job.iter_pages())

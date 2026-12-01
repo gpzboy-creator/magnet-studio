@@ -3,12 +3,13 @@ exclude it, select all / clear all, or type pages ("1,3,5-7"); zoom; a summary �
 pages or save them as JPEG files. ("🖨 הדפס" in the main window prints every page without this dialog.)"""
 from __future__ import annotations
 
-from PIL import Image
+from PIL import Image, ImageOps
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                              QScrollArea, QSlider, QVBoxLayout, QWidget)
 
+from magnetstudio.core.print_jobs import PREVIEW_SIDE, PageFile, open_page
 from magnetstudio.ui.widgets import ltr, pil_to_pixmap
 from magnetstudio.ui.theme import repolish
 
@@ -214,8 +215,11 @@ class PrintPreviewDialog(QDialog):
         self.grid.setSpacing(18)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         for i, page in enumerate(pages):
-            small = page.copy()
-            small.thumbnail((900, 900), Image.Resampling.LANCZOS)
+            if isinstance(page, PageFile):       # built for the preview: page on disk, small picture here
+                small, page.thumb = page.thumb or open_page(page), None
+            else:
+                small = page
+            small = ImageOps.contain(small, (PREVIEW_SIDE, PREVIEW_SIDE), Image.Resampling.LANCZOS)
             tile = PageTile(i, len(pages), pil_to_pixmap(small))
             tile.toggled.connect(self._toggle)
             self.tiles.append(tile)

@@ -7,6 +7,9 @@ The Qt half (QPrinter, PrintWorker) is magnetstudio/services/printer.py.
 """
 from __future__ import annotations
 
+import logging
+import shutil
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -15,6 +18,8 @@ from PIL import Image
 
 from magnetstudio.core.layout import build_a4_sheets, build_grid_sheets
 from magnetstudio.core.sizes import DPI
+
+log = logging.getLogger(__name__)
 
 DRY_RUN_PRINTER = "שמירה לקובץ PDF (בדיקה)"
 
@@ -68,6 +73,78 @@ def build_pages(images: list[Image.Image], mode: PrintMode, **layout_opts) -> li
     return pages
 
 
+# A photo that can't be read: missing, not an image, cut off (copy not finished), absurdly big
+UNREADABLE = (OSError, ValueError, SyntaxError, MemoryError, Image.DecompressionBombError)
+
+
+def unreadable_reason(e: BaseException) -> str:
+    """Short Hebrew reason for the card / toast."""
+    if isinstance(e, FileNotFoundError):
+        return "הקובץ לא נמצא"
+    if isinstance(e, (MemoryError, Image.DecompressionBombError)):
+        return "התמונה גדולה מדי"
+    if "truncated" in str(e):
+        return "הקובץ חתוך (לא הועתק עד הסוף)"
+    return "הקובץ אינו תמונה תקינה"
+
+
+@dataclass
+class PageFile:
+    """A finished printer page kept on disk (lossless PNG) instead of in memory. The print preview held
+    every page of the event at full resolution – 12.5 MB each for 15x20, 75 pages ≈ 1 GB, 150 pages
+    over 2 GB: too much for an old 4 GB computer. `thumb` is the small picture the preview shows (the
+    dialog drops it once it has its own copy)."""
+    path: str
+    thumb: Image.Image | None = None
+
+
+PREVIEW_SIDE = 720       # the preview's page pictures (zoom goes to 900 – slightly scaled up at the very end)
+
+
+def spill_page(page: Image.Image, folder: str | Path, index: int) -> PageFile:
+    """Page → PNG in `folder` (compress level 1: ~140 ms, ~6.5 MB, lossless – exactly what was previewed
+    gets printed) + its preview picture."""
+    from PIL import ImageOps
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"page_{index + 1:04d}.png"
+    page.save(path, compress_level=1, dpi=(DPI, DPI))
+    return PageFile(str(path), ImageOps.contain(page, (PREVIEW_SIDE, PREVIEW_SIDE), Image.Resampling.LANCZOS))
+
+
+def open_page(page: "Image.Image | PageFile") -> Image.Image:
+    """A page in memory as is; a PageFile read back from disk."""
+    if not isinstance(page, PageFile):
+        return page
+    img = Image.open(page.path)
+    img.load()                                # reads it all and closes the file
+    img.info["dpi"] = (DPI, DPI)
+    return img
+
+
+def discard_pages(folder: str | Path | None) -> None:
+    """Delete a PageFile folder (job printed, preview closed …). Never raises."""
+    if folder:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def clean_page_cache(root: str | Path, older_than_s: float = 2 * 3600) -> int:
+    """At startup: page folders left behind by a crash / power cut. Recent ones stay – another running
+    copy of the app may still be printing them. → folders removed."""
+    root, n = Path(root), 0
+    if not root.is_dir():
+        return 0
+    now = time.time()
+    for d in root.iterdir():
+        try:
+            if d.is_dir() and now - d.stat().st_mtime > older_than_s:
+                shutil.rmtree(d, ignore_errors=True)
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
 def save_print_file(img: Image.Image, path: str | Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,11 +177,24 @@ class PrintJob:
     kind: str = "magnet"             # "magnet" | "enlarge" – only magnets count on the magnet counter
     meta: dict = field(default_factory=dict)   # caller data (e.g. enlargement copies per card)
     event_date: str = ""             # shown on the date line of JSON frames (templates.with_event_date)
+    scratch_dir: str = ""            # PageFile folder of these pages – deleted when the job is done
+    # photo index → why it was left out (unreadable / half-copied file). Filled while printing: in a batch
+    # one bad photo is skipped and the others print (it used to stop the job half-way, with the pages
+    # before it already printed but nothing marked as printed)
+    skipped: dict = field(default_factory=dict)
 
     def _copies_for(self, i: int) -> int:
         if self.photo_copies:
             return max(0, int(self.photo_copies[i])) if i < len(self.photo_copies) else 0
         return max(1, self.copies)
+
+    def skipped_ids(self) -> list[str]:
+        """Card ids of the skipped photos (tag / meta["ids"] are in photo order)."""
+        ids = list(self.meta.get("ids") or (self.tag.split(",") if self.tag else []))
+        return [ids[i] for i in self.skipped if i < len(ids)]
+
+    def skipped_copies(self) -> int:
+        return sum(self._copies_for(i) for i in self.skipped)
 
     def magnet_count(self) -> int:
         if self.magnets is not None:
@@ -138,7 +228,7 @@ class PrintJob:
         progress(photos done, photos total)."""
         if self.pages_ready:
             for page in self.images:
-                yield page, []
+                yield open_page(page), []        # PageFile pages are read from disk one at a time
             return
         from magnetstudio.core.framer import is_template
         if is_template(self.frame_path) and not self.photo_copies and len(self.photo_paths) > 1:
@@ -160,7 +250,16 @@ class PrintJob:
         for i, path in enumerate(self.photo_paths):
             n = self._copies_for(i)
             if n:
-                magnet = self._render_one(i, path)
+                try:
+                    magnet = self._render_one(i, path)
+                except UNREADABLE as e:
+                    if total == 1:
+                        raise                            # a single photo: the job fails, as before
+                    self.skipped[i] = unreadable_reason(e)
+                    log.warning("Skipped unreadable photo %s: %s", path, e)
+                    if progress:
+                        progress(i + 1, total)
+                    continue
                 buf.extend([(magnet, ids[i] if i < len(ids) else "")] * n)
                 if per is None:
                     per = max(1, magnets_per_page(self.mode, magnet.size, **self.layout_opts))
@@ -172,6 +271,8 @@ class PrintJob:
             per = per or max(1, magnets_per_page(self.mode, buf[0][0].size, **self.layout_opts))
             while buf:
                 yield from flush(min(per, len(buf)))
+        elif per is None and self.skipped:           # every photo was unreadable – nothing to print
+            raise PrintError("אף תמונה לא נקראה – " + next(iter(self.skipped.values())))
 
     def page_count(self) -> int:
         """Pages this job will print (for progress; exact for sheets / thermal)."""
@@ -183,11 +284,11 @@ class PrintJob:
         except ValueError:
             px = None
         per = max(1, magnets_per_page(self.mode, px, **self.layout_opts))
-        return -(-self.magnet_count() // per)
+        return -(-(self.magnet_count() - self.skipped_copies()) // per)
 
     def render_images(self) -> list[Image.Image]:
         if self.pages_ready:
-            return list(self.images)
+            return [open_page(p) for p in self.images]
         out = [img for img in self.images for _ in range(max(1, self.copies))]
         if not self.photo_paths:
             return out

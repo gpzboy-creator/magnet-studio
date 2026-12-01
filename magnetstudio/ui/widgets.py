@@ -4,9 +4,9 @@
 """
 from __future__ import annotations
 
-from PIL import Image, ImageOps
+from PIL import Image
 from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PyQt6.QtGui import QImage, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
@@ -22,27 +22,23 @@ def ltr(s: str) -> str:
     return "⁦" + s + "⁩"
 
 
-def make_thumb(path: str, size: int = 72, radius: int = 4) -> QPixmap:
-    """Fast rounded-corner square thumbnail (JPEG draft decoding, EXIF-aware, HiDPI)."""
-    try:
-        with Image.open(path) as im:
-            im.draft("RGB", (size * 2, size * 2))
-            im = ImageOps.exif_transpose(im).convert("RGB")
-            im = ImageOps.fit(im, (size * 2, size * 2), Image.Resampling.BILINEAR)
-        src = pil_to_pixmap(im)
-    except Exception:
-        src = QPixmap(size * 2, size * 2)
-        src.fill(QColor("#2F333B"))
-    src.setDevicePixelRatio(2.0)
+def fit_thumb(img: QImage, size: int = 70, radius: int = 4) -> QPixmap:
+    """A rendered image (QImage) fitted whole into a size×size square with rounded corners (HiDPI).
+    Cheap – no file is decoded on the GUI thread (the live queue used to decode every 24 MP photo here:
+    ~0.1 s of frozen window per photo added)."""
+    scaled = img.scaled(size * 2, size * 2, Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation)
     out = QPixmap(size * 2, size * 2)
     out.setDevicePixelRatio(2.0)
     out.fill(Qt.GlobalColor.transparent)
+    w, h = scaled.width() / 2, scaled.height() / 2
+    x, y = (size - w) / 2, (size - h) / 2
     p = QPainter(out)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     clip = QPainterPath()
-    clip.addRoundedRect(QRectF(0, 0, size, size), radius, radius)
+    clip.addRoundedRect(QRectF(x, y, w, h), radius, radius)
     p.setClipPath(clip)
-    p.drawPixmap(0, 0, src)
+    p.drawImage(QRectF(x, y, w, h), scaled)
     p.end()
     return out
 

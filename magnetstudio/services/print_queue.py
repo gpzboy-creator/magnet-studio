@@ -28,9 +28,10 @@ from enum import Enum
 from pathlib import Path
 from typing import Callable
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, QThread, pyqtSignal
 
-from magnetstudio.core.print_jobs import PrintJob
+from magnetstudio.core.memory import release_free_memory
+from magnetstudio.core.print_jobs import PrintJob, discard_pages
 from magnetstudio.services.printer import PrintWorker, is_printer_available
 
 log = logging.getLogger(__name__)
@@ -132,6 +133,8 @@ class PrintQueueController(QObject):
         ids = job.tag.split(",")
         if job.photo_copies and item.id in ids:
             idx = ids.index(item.id)
+            if idx in job.skipped:                 # unreadable photo, left out of the batch
+                return 0
             return int(job.photo_copies[idx]) if idx < len(job.photo_copies) else 0
         return job.magnet_count() if len(ids) == 1 else max(1, job.copies)
 
@@ -203,10 +206,13 @@ class PrintQueueController(QObject):
 
     # ---------------------------------------------------------------- worker
     def _start_next(self) -> None:
+        if self.active_job is not None:
+            discard_pages(self.active_job.scratch_dir)     # its pages are on paper (or failed) – off the disk
         self.active_job = None
         if not self.jobs:
             if self.worker is not None:
                 self.worker = None
+                release_free_memory()          # the pages are gone – hand their memory back (Linux)
                 self.busy_changed.emit(False)
             return
         job = self.jobs.popleft()
@@ -223,7 +229,9 @@ class PrintQueueController(QObject):
             self._set_stage(item, Stage.ENHANCING if job.photo_filter else Stage.COMPOSING)
         if was_idle:
             self.busy_changed.emit(True)
-        w.start()
+        # below the window's priority (Windows honours it; Linux ignores it): on an old computer the window
+        # stays responsive while pages are built – the printer, not the CPU, is the slow part anyway
+        w.start(QThread.Priority.LowPriority)
 
     def _on_progress(self, done: int, total: int) -> None:
         self.progress.emit(done, total)
@@ -232,9 +240,13 @@ class PrintQueueController(QObject):
 
     def _finish_item(self, ok: bool, error: str = "") -> None:
         job = self.active_job
+        skipped = set(job.skipped_ids()) if job is not None else set()
         for item in self.items_of(job):
             item.jobs_open = max(0, item.jobs_open - 1)
-            if ok:
+            if ok and item.id in skipped:          # the others printed; this photo could not be read
+                idx = job.tag.split(",").index(item.id)
+                self._set_stage(item, Stage.FAILED, job.skipped.get(idx, "הקובץ אינו תמונה תקינה") + " – לא הודפס")
+            elif ok:
                 item.copies_printed += self._copies_in(job, item)
                 self._set_stage(item, Stage.QUEUED if item.jobs_open else Stage.PRINTED)
             else:
@@ -243,7 +255,7 @@ class PrintQueueController(QObject):
     def _on_succeeded(self, msg: str) -> None:
         job = self.active_job
         # enlargements are photos, not magnets – they count as printed sheets only (the window does that)
-        n = job.magnet_count() if job is not None and job.kind == "magnet" else 0
+        n = job.magnet_count() - job.skipped_copies() if job is not None and job.kind == "magnet" else 0
         self.session_printed += n
         self.total_printed += n
         self._finish_item(True)

@@ -6,6 +6,8 @@ the window reads them when printing. Card order = arrival order. Reflows on resi
 """
 from __future__ import annotations
 
+from math import ceil
+
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea,
@@ -173,9 +175,17 @@ class PhotoCard(QFrame):
 
     def _rescale(self) -> None:
         if self._pix is not None:
-            self.thumb.setPixmap(self._pix.scaled(self.thumb.size() - QSize(4, 4),
-                                                  Qt.AspectRatioMode.KeepAspectRatio,
-                                                  Qt.TransformationMode.SmoothTransformation))
+            # the thumbnail arrives at the shown size × the screen's scaling (PhotoGrid.thumb_px) – used as is,
+            # so the card holds one small picture, sharp at 125 % / 150 % Windows scaling too
+            dpr = self.devicePixelRatioF()
+            box = self.thumb.size() - QSize(4, 4)
+            w, h = round(box.width() * dpr), round(box.height() * dpr)
+            pix = self._pix
+            fits = pix.width() <= w + 1 and pix.height() <= h + 1
+            if not fits or (pix.width() < w - 2 and pix.height() < h - 2):     # zoomed since it was rendered
+                pix = pix.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            pix.setDevicePixelRatio(dpr)
+            self.thumb.setPixmap(pix)
         self._place_overlays()
 
     def _place_overlays(self) -> None:
@@ -298,7 +308,11 @@ class PhotoGrid(QScrollArea):
         self.order.append(item_id)
         self.empty.hide()
         self.inner.show()
-        self._reflow(force=True)
+        if self._cols > 0:            # the new card goes after the others – no re-layout of every card
+            n = len(self.order) - 1   # (that made adding 300 photos quadratic)
+            self.grid.addWidget(card, n // self._cols, n % self._cols)
+        else:
+            self._reflow(force=True)
         return card
 
     def remove_card(self, item_id: str) -> None:
@@ -329,6 +343,14 @@ class PhotoGrid(QScrollArea):
         for c in self.cards.values():
             c.set_width(self.card_width)
         self._reflow(force=True)
+
+    def thumb_px(self) -> int:
+        """Pixel size to render thumbnails at: the card's photo area × the screen's scaling (PhotoCard layout:
+        8 px margins, photo height 0.92 × width, 4 px inset). 1/10 of the memory of a fixed 520 px render
+        at the default card size: ~170 KB instead of ~1.4 MB per photo with the scaled copy."""
+        w = self.card_width
+        side = min(w - 16 - 4, int(w * 0.92) - 4)
+        return max(64, ceil(side * self.devicePixelRatioF()))
 
     def total_copies(self) -> int:
         return sum(c.copies() for c in self.cards.values())

@@ -14,6 +14,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtGui import QImage
 
 from magnetstudio.core.framer import render_enlargement_preview, render_magnet_preview
+from magnetstudio.core.memory import release_free_memory
 
 log = logging.getLogger(__name__)
 
@@ -99,6 +100,7 @@ class ThumbnailRenderer(QThread):
                 if not self._todo and not self._stop:
                     self._lock.wait(self.IDLE_EXIT_S)
                 if self._stop or not self._todo:
+                    release_free_memory()      # a batch of thumbnails decoded many photos (Linux pools)
                     return
                 item_id = next(iter(self._todo))
                 gen, path, params = self._todo.pop(item_id)

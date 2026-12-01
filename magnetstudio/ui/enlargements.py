@@ -34,7 +34,8 @@ class EnlargementsMixin:
         card = ev.grid.cards.get(item_id) if item_id else None
         framed = card.has_frame() if card is not None else ev.framed()
         frame, landscape = self._enlarge_frames() if framed else (None, None)
-        return ThumbParams(ev.size_key(), frame, landscape, make_enhance_filter(self.settings), max_side=520,
+        return ThumbParams(ev.size_key(), frame, landscape, make_enhance_filter(self.settings),
+                           max_side=ev.grid.thumb_px(),
                            border_px=ev.border_px(),
                            enlarge_frame_size=self.size_box.currentData() if frame or landscape else "",
                            event_date=self.settings.get("event_date", ""))

@@ -20,7 +20,7 @@ class FakeWorker(QObject):
         super().__init__(parent)
         self.job, self.cancelled = job, False
 
-    def start(self):
+    def start(self, priority=None):
         FakeWorker.running.append(self)
 
     def finish(self, ok=True, msg=""):

@@ -78,6 +78,17 @@ def log_dir() -> Path:
     return home / "logs" if home else Path(platformdirs.user_log_dir(APP_NAME, appauthor=False))
 
 
+def cache_dir() -> Path:
+    """Scratch files that may be deleted at any time (print pages waiting for the printer)."""
+    home = _home()
+    return home / "cache" if home else Path(platformdirs.user_cache_dir(APP_NAME, appauthor=False))
+
+
+def page_cache_dir() -> Path:
+    """Finished print pages of the print preview (PageFile) – one sub-folder per build."""
+    return cache_dir() / "print_pages"
+
+
 def documents_dir() -> Path:
     """Where print files / PDF test prints go – a folder the photographer can find."""
     home = _home()

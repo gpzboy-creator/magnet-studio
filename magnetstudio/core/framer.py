@@ -1,4 +1,6 @@
 """Apply a frame to a photo: either a ready PNG overlay or a JSON template."""
+import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
@@ -10,13 +12,23 @@ from magnetstudio.core.sizes import DPI, get_size
 PhotoFilter = Callable[[Image.Image], Image.Image]
 
 
+@lru_cache(maxsize=4)
+def _frame_png(path: str, stamp: tuple[int, int], size: tuple[int, int]) -> Image.Image:
+    """The PNG frame at `size`, decoded once (not once per magnet). `stamp` (mtime, bytes) makes a frame
+    edited on disk load again. Callers must not change the returned image."""
+    with Image.open(path) as im:
+        frame = im.convert("RGBA")
+    if frame.size != size:
+        frame = frame.resize(size, Image.Resampling.LANCZOS)
+    return frame
+
+
 def apply_frame(photo: Image.Image, frame_path: str | Path | None) -> Image.Image:
     """Composite a PNG frame (RGBA, same size as the photo) on top of the photo."""
     if not frame_path:
         return photo
-    frame = Image.open(frame_path).convert("RGBA")
-    if frame.size != photo.size:
-        frame = frame.resize(photo.size, Image.Resampling.LANCZOS)
+    st = os.stat(frame_path)
+    frame = _frame_png(str(frame_path), (st.st_mtime_ns, st.st_size), photo.size)
     base = photo.convert("RGBA")
     base.alpha_composite(frame)
     out = base.convert("RGB")
@@ -33,6 +45,13 @@ def _load_template(frame_path, event_date: str | None):
     from magnetstudio.core.templates import load_frame, with_event_date
     frame = load_frame(frame_path)
     return with_event_date(frame, event_date) if event_date else frame
+
+
+def _template_px(frame) -> tuple[int, int]:
+    """The largest canvas of a JSON frame (either variant of a pair) – what its photos are printed at, at most."""
+    variants = list(getattr(frame, "variants", {}).values()) or [frame]
+    return (max(max(t.canvas.width, t.canvas.height) for t in variants),
+            max(min(t.canvas.width, t.canvas.height) for t in variants))
 
 
 def _fit_photo(photo: Image.Image, size_key: str, border_px: int = 0) -> tuple[Image.Image, int]:
@@ -88,9 +107,11 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
     if is_template(frame_path):
         # a portrait/landscape pair picks the variant matching the photo (after EXIF rotation)
         from magnetstudio.core.templates import compose_auto
-        return compose_auto(_load_template(frame_path, event_date), [load_image(p) for p in paths],
-                            photo_filter=photo_filter)
-    photo, border = _fit_photo(load_image(paths[0]), size_key, 0 if frame_path or frame_landscape else border_px)
+        frame = _load_template(frame_path, event_date)
+        need = _template_px(frame)
+        return compose_auto(frame, [load_image(p, need) for p in paths], photo_filter=photo_filter)
+    photo, border = _fit_photo(load_image(paths[0], get_size(size_key).size_px), size_key,
+                               0 if frame_path or frame_landscape else border_px)
     if photo_filter:
         photo = photo_filter(photo)
     if border:
@@ -105,15 +126,15 @@ def render_magnet_preview(photo_path: str | Path, size_key: str, frame_path: str
                           photo_filter: PhotoFilter | None = None, frame_landscape: str | Path | None = None,
                           max_side: int = 420, border_px: int = 0, event_date: str | None = None) -> Image.Image:
     """A small finished-magnet image for the photo grid – same pipeline as printing, but the photo
-    is decoded at reduced size (JPEG draft mode), so 50+ thumbnails render in seconds."""
-    from PIL import ImageOps
-    with Image.open(photo_path) as im:
-        im.draft("RGB", (1400, 1400))           # JPEG: decode at 1/2, 1/4 … – much faster
-        photo = ImageOps.exif_transpose(im).convert("RGB")
+    is decoded at reduced size (JPEG DCT scaling down to about the print size), so 100+ thumbnails render
+    in seconds and a camera photo costs ~5 MB instead of ~70 MB."""
     if is_template(frame_path):
         from magnetstudio.core.templates import compose_auto
-        out = compose_auto(_load_template(frame_path, event_date), [photo], photo_filter=photo_filter)
+        frame = _load_template(frame_path, event_date)
+        photo = load_image(photo_path, _template_px(frame), oversample=1.0)
+        out = compose_auto(frame, [photo], photo_filter=photo_filter)
     else:
+        photo = load_image(photo_path, get_size(size_key).size_px, oversample=1.0)
         photo, border = _fit_photo(photo, size_key, 0 if frame_path or frame_landscape else border_px)
         if photo_filter:
             photo = photo_filter(photo)
@@ -180,17 +201,15 @@ def _with_dpi(img: Image.Image) -> Image.Image:
 def render_enlargement(photo_path: str | Path, size_key: str, frame_path=None,
                        photo_filter: PhotoFilter | None = None, frame_landscape=None, border_px: int = 0,
                        frame_size: str = "7.5x10", event_date: str | None = None) -> Image.Image:
-    return _enlargement(load_image(photo_path), size_key, frame_path, photo_filter, frame_landscape,
-                        border_px, frame_size, event_date)
+    return _enlargement(load_image(photo_path, get_size(size_key).size_px), size_key, frame_path, photo_filter,
+                        frame_landscape, border_px, frame_size, event_date)
 
 
 def render_enlargement_preview(photo_path: str | Path, size_key: str, frame_path=None,
                                photo_filter: PhotoFilter | None = None, frame_landscape=None, border_px: int = 0,
                                frame_size: str = "7.5x10", max_side: int = 420,
                                event_date: str | None = None) -> Image.Image:
-    with Image.open(photo_path) as im:
-        im.draft("RGB", (1400, 1400))
-        photo = ImageOps.exif_transpose(im).convert("RGB")
+    photo = load_image(photo_path, get_size(size_key).size_px, oversample=1.0)
     out = _enlargement(photo, size_key, frame_path, photo_filter, frame_landscape, border_px, frame_size,
                        event_date)
     out.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)

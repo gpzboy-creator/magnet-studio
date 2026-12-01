@@ -88,7 +88,9 @@ def _run() -> int:
     check(card.height() == 88, f"card height {card.height()}px")
     check(card.status == QueueItemStatus.INCOMING and "התקבלה" in card.badge_lbl.text(), "badge: התקבלה")
     check("+1" in card.btn_copy.text() and card.btn_copy.text().endswith("עותק"), "'+1 עותק' button")
-    check(card.thumb_label.pixmap() is not None and not card.thumb_label.pixmap().isNull(), "thumbnail loaded")
+    # the queue card gets the finished magnet from the grid's background renderer (not decoded here)
+    check(wait_until(lambda: card.thumb_label.pixmap() is not None and not card.thumb_label.pixmap().isNull()),
+          "thumbnail loaded (from the grid's renderer)")
     check(win.photo_path == photos[0], "new photo shown in preview")
 
     print("4) Print flow (Dry Run)")

@@ -4,8 +4,8 @@ MagnetStudio (PyQt6)
 
 Source: Google AI Studio design, integrated into MagnetStudio. Changes are marked [MagnetStudio]:
   - Hebrew labels (the app UI is Hebrew/RTL); English originals kept in comments.
-  - Thumbnails via ui.widgets.make_thumb (JPEG draft decode + EXIF rotation) instead of
-    QPixmap(path), which decoded full 24MP originals on the GUI thread.
+  - Thumbnails: the finished magnet the grid renders in the background (set_thumb → widgets.fit_thumb),
+    instead of QPixmap(path) – nothing is decoded on the GUI thread.
   - Hot-folder pulse starts only when a folder is active (it blinked while "Inactive").
   - Counter counts magnets (update_item_status(..., count_printed=n)) and can be seeded
     with the persisted total (set_total_prints).
@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFont, QImage
 from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -37,7 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from magnetstudio.ui.theme import ThemeColors, repolish
-from magnetstudio.ui.widgets import ltr, make_thumb
+from magnetstudio.ui.widgets import fit_thumb, ltr
 
 
 class QueueItemStatus(Enum):
@@ -219,17 +219,14 @@ class QueueCardWidget(QFrame):
         self.reprint_armed = False
 
     def _load_thumbnail(self) -> None:
-        if self.photo_path and Path(self.photo_path).exists():
-            try:  # [MagnetStudio] fast draft decode + EXIF rotation, rounded 70px
-                from PIL import Image
-                with Image.open(self.photo_path) as im:
-                    im.verify()
-                self.thumb_label.setPixmap(make_thumb(self.photo_path, 70))
-                return
-            except Exception:
-                pass
+        """Placeholder until the grid's renderer sends the finished magnet (set_thumb) – nothing is decoded
+        here, on the GUI thread."""
         self.thumb_label.setText("IMG")
         self.thumb_label.setStyleSheet(f"color: {ThemeColors.TEXT_MUTED}; font-weight: bold;")
+
+    def set_thumb(self, img: QImage) -> None:
+        self.thumb_label.setStyleSheet("")
+        self.thumb_label.setPixmap(fit_thumb(img, 70))
 
     def update_status(self, status: QueueItemStatus) -> None:
         self.status = status
@@ -428,6 +425,12 @@ class QueuePanel(QWidget):
         self._order.insert(0, job_id)
         self.cards_layout.insertWidget(0, card)
         return card
+
+    def set_thumb(self, job_id: str, img: QImage) -> None:
+        """[MagnetStudio] the finished magnet rendered for the grid → this card's thumbnail."""
+        card = self._cards.get(job_id)
+        if card is not None:
+            card.set_thumb(img)
 
     def remove_card(self, job_id: str) -> None:
         """[MagnetStudio] photo removed from the grid → drop its card here too."""

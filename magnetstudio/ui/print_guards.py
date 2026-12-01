@@ -111,11 +111,19 @@ class PrintGuardsMixin:
     def _record_history(self, job: PrintJob) -> None:
         """Remember what was printed (core/print_history) – a restart must not forget the ✓ marks."""
         if job.kind == "enlarge":
-            for item_id, n in (job.meta.get("counts") or {}).items():
+            for item_id, n in printed_enlargements(job).items():
                 item = self.queue.get(item_id)
                 if item is not None:
                     self.history.add(item.path, int(n), "enlarge")
         else:
             for item in self.queue.items_of(job):
-                self.history.add(item.path, self.queue.copies_in(job, item))
+                n = self.queue.copies_in(job, item)
+                if n:                                   # 0 = skipped (unreadable) – not printed
+                    self.history.add(item.path, n)
         self.history.save()
+
+
+def printed_enlargements(job: PrintJob) -> dict[str, int]:
+    """Enlargement copies per card that really printed (skipped unreadable photos left out)."""
+    skipped = set(job.skipped_ids())
+    return {i: n for i, n in (job.meta.get("counts") or {}).items() if i not in skipped}

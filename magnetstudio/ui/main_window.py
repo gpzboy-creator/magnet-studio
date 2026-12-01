@@ -14,11 +14,12 @@ the print panel (incl. Gamma, driver Properties) serves both, with rows × cols 
 import datetime
 import logging
 import math
-import time
 import shutil
+import time
+import uuid
 from pathlib import Path
 
-from PyQt6.QtCore import QEvent, QObject, QProcess, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QProcess, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QProgressDialog, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSlider,
                              QSplitter, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget,
@@ -31,7 +32,7 @@ from magnetstudio.core.settings import save_settings
 from magnetstudio.core.sizes import DEFAULT_ENLARGE_SIZE, ENLARGE_SIZES, MAGNET_SIZES, PAPER_SIZES, get_size
 from magnetstudio.core.templates import load_template
 from magnetstudio.core.print_history import PrintHistory
-from magnetstudio.core.print_jobs import save_print_file
+from magnetstudio.core.print_jobs import clean_page_cache, discard_pages, open_page, save_print_file
 from magnetstudio.core.watcher import FolderWatcher
 from magnetstudio.services.print_queue import PrintQueueController, QueueItem, Stage
 from magnetstudio.services.page_builder import PageBuilder
@@ -41,7 +42,7 @@ from magnetstudio.services.printer import (DRY_RUN_PRINTER, PrintJob, PrintMode,
 from magnetstudio.services.thumbnails import ThumbnailRenderer, ThumbParams
 from magnetstudio.ui.components.enlarge_view import EnlargeView
 from magnetstudio.ui.enlargements import EnlargementsMixin
-from magnetstudio.ui.print_guards import PrintGuardsMixin
+from magnetstudio.ui.print_guards import PrintGuardsMixin, printed_enlargements
 from magnetstudio.ui.components.photo_grid import PhotoGrid
 from magnetstudio.ui.components.print_panel import CONTROLS as PRINT_PANEL_CONTROLS
 from magnetstudio.ui.components.print_panel import PrintPanel
@@ -122,8 +123,12 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         self._update_summary()
         self._printer_timer = QTimer(self, interval=5000, timeout=self._update_printer_chip)
         self._printer_timer.start()
-        # keyboard control of the queue (Space / ↑ / ↓ / Esc) wherever focus is in this window
-        QApplication.instance().installEventFilter(self)
+        # keyboard control of the queue (Space / ↑ / ↓ / Esc) wherever focus is in this window –
+        # only while the live queue is open
+        self._key_filter = False
+        self._set_key_filter(not self.queue_panel.isHidden())
+        if clean_page_cache(paths.page_cache_dir()):        # print pages left by a crash / power cut
+            log.info("Removed old print pages from %s", paths.page_cache_dir())
 
     # ================================================================ UI
     def _build_ui(self) -> None:
@@ -567,10 +572,16 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
     _TEXT_INPUTS = (QLineEdit, QAbstractSpinBox, QPlainTextEdit, QTextEdit)
     _QUEUE_KEYS = (Qt.Key.Key_Space, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Escape)
 
+    _KEY_PRESS = QEvent.Type.KeyPress
+
     def eventFilter(self, obj, event) -> bool:
+        # every event of the whole app passes here (tens of thousands while photos load and paint):
+        # anything but a key press leaves at once, without the base-class call
+        if event.type() != self._KEY_PRESS:
+            return False
         # keyboard printing (Space / ↑ ↓ / Esc) belongs to the live queue – with it hidden (the default)
         # a Space anywhere in the window printed the selected queue photo, a whole sheet
-        if (event.type() == QEvent.Type.KeyPress and event.key() in self._QUEUE_KEYS
+        if (event.key() in self._QUEUE_KEYS
                 and self.queue_panel.isVisible()
                 and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
                 and isinstance(obj, QWidget) and obj.window() is self):
@@ -601,18 +612,25 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             self.toast.show_message(f"הועלו {len(files)} תמונות" + (" להגדלות" if star else ""), "success", 2500)
 
     def _add_files(self, files: list[str], source: str, star: bool = False) -> None:
-        for i, p in enumerate(files):
-            item = self.queue.find_by_path(p) if star else None
-            if item is None:
-                item = self.add_photo(p, source, select=(i == len(files) - 1))
-            if star:
-                self._set_starred(item.id, True)
+        busy = len(files) > 20                      # ~5 ms a card on an old PC: show that it is working
+        if busy:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            for i, p in enumerate(files):
+                item = self.queue.find_by_path(p) if star else None
+                if item is None:
+                    item = self.add_photo(p, source, select=(i == len(files) - 1))
+                if star:
+                    self._set_starred(item.id, True)
+        finally:
+            if busy:
+                QApplication.restoreOverrideCursor()
 
     def _thumb_params(self) -> ThumbParams:
         frame = self.frame_box.currentData()
         return ThumbParams(self.size_box.currentData(), frame,
                            None if is_template(frame) else self.settings.get("frame_landscape"),
-                           make_enhance_filter(self.settings), max_side=520,
+                           make_enhance_filter(self.settings), max_side=self.grid.thumb_px(),
                            event_date=self.settings.get("event_date", ""))
 
 
@@ -634,12 +652,16 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
     def _on_thumb(self, item_id: str, gen: int, img) -> None:
         if gen == self.thumbs.generation and item_id in self.grid.cards:
             self.grid.cards[item_id].set_image(img)
+            self.queue_panel.set_thumb(item_id, img)
 
 
     def _zoom_cards(self, delta: int) -> None:
+        before = self.grid.thumb_px()
         self.grid.set_card_width(self.grid.card_width + delta)
         self.enlarge_view.grid.set_card_width(self.grid.card_width)
         self.settings["card_width"] = self.grid.card_width
+        if self.grid.thumb_px() > before:      # thumbnails are rendered at the shown size: bigger cards → again
+            self._refresh_preview()             # (smaller cards just scale the ones they have)
 
     def _show_large(self, item_id: str, enlarge: bool = False) -> None:
         item = self.queue.get(item_id)
@@ -682,6 +704,17 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
     def _toggle_live_panel(self, on: bool) -> None:
         self.queue_panel.setVisible(on)
         self.settings["show_live_queue"] = on
+        self._set_key_filter(on)
+
+    def _set_key_filter(self, on: bool) -> None:
+        """The app-wide key filter (Space prints…) is installed only while the live queue is open: every
+        event of the app – paints, timers, mouse moves, tens of thousands a minute – goes through it into
+        Python, which costs an old computer real time for nothing while the queue is closed."""
+        if on == self._key_filter:
+            return
+        app = QApplication.instance()
+        (app.installEventFilter if on else app.removeEventFilter)(self)
+        self._key_filter = on
 
     # ================================================================ enlargements (הגדלות)
     def _active_grid(self) -> PhotoGrid:
@@ -1154,15 +1187,19 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         dlg.setCancelButton(None)
         dlg.setMinimumDuration(300)
         dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        builder = PageBuilder(job, self)
+        # the pages go to disk as they are built (PageFile) – a big event's pages don't fill the memory
+        scratch = str(paths.page_cache_dir() / uuid.uuid4().hex[:12])
+        job.scratch_dir = scratch
+        builder = PageBuilder(job, self, spill_dir=scratch)
         builder.progress.connect(lambda d, _t: dlg.setValue(d))
-        builder.failed.connect(lambda msg: (dlg.close(), self._on_failed(f"יצירת הדפים נכשלה: {msg}")))
+        builder.failed.connect(lambda msg: (dlg.close(), discard_pages(scratch),
+                                            self._on_failed(f"יצירת הדפים נכשלה: {msg}")))
         builder.done.connect(lambda pages, owners: (dlg.close(), self._after_pages(job, pages, owners, action)))
         builder.finished.connect(builder.deleteLater)
         builder.finished.connect(self._builder_done)
         self._builder = builder
         self._set_print_buttons(False)
-        builder.start()
+        builder.start(QThread.Priority.LowPriority)      # the window first (see print_queue._start_next)
 
     def _builder_done(self) -> None:
         self._builder = None
@@ -1173,11 +1210,22 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             b.setEnabled(on)
 
     def _after_pages(self, job: PrintJob, pages: list, owners: list, action: str) -> None:
-        if not pages:
-            return
+        """Pages built (PageFile on disk, job.scratch_dir) → preview / JPEG. Whatever is not handed to the
+        print queue is deleted here; the queue deletes the rest when the job is done."""
+        try:
+            if pages and self._show_pages(job, pages, owners, action):
+                return                           # queued – the queue owns the pages now
+        except Exception:
+            discard_pages(job.scratch_dir)
+            raise
+        discard_pages(job.scratch_dir)
+
+    def _show_pages(self, job: PrintJob, pages: list, owners: list, action: str) -> bool:
+        """→ True when the pages went to the print queue."""
+        self._warn_skipped(job)                          # unreadable photos are not on these pages
         if action == "jpeg":
             self._save_pages_jpeg(pages)
-            return
+            return False
         r, c = self.rows_box.value(), self.cols_box.value()
         w, h = self._sheet_size_mm()
         sheet = job.mode == PrintMode.SHEET
@@ -1186,13 +1234,14 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
                 "size_mm": (w, h) if sheet else None, "layout": f"{r}×{c}" if sheet else "-", "dpi": 300}
         preview = PrintPreviewDialog(pages, owners, info, self)
         if not preview.exec():
-            return
+            return False
         if preview.action == "jpeg":
             self._save_pages_jpeg(preview.selected_pages())
-            return
-        self._submit_pages(job, preview.selected_pages(), preview.selected_owners(), len(preview.selected_indices()))
+            return False
+        return self._submit_pages(job, preview.selected_pages(), preview.selected_owners(),
+                                  len(preview.selected_indices()))
 
-    def _submit_pages(self, job: PrintJob, pages: list, sel_owners: list[str], n_pages: int) -> None:
+    def _submit_pages(self, job: PrintJob, pages: list, sel_owners: list[str], n_pages: int) -> bool:
         """Queue finished pages; copies are counted per card from the magnets on those pages."""
         ids = list(dict.fromkeys(o for o in sel_owners if o))
         counts = [sel_owners.count(i) for i in ids]
@@ -1201,12 +1250,13 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
                         pages_ready=True, magnets=len(sel_owners), tag="" if enlarge else ",".join(ids),
                         photo_copies=counts, out_dir=job.out_dir, kind=job.kind,
                         meta={"counts": dict(zip(ids, counts, strict=True)), "ids": ids} if enlarge else {},
-                        job_name=job.job_name, layout_opts=job.layout_opts)
+                        job_name=job.job_name, layout_opts=job.layout_opts, scratch_dir=job.scratch_dir)
         if not self.queue.submit(pjob, allow_duplicate=False):
             self.toast.show_message("חלק מהתמונות כבר בהדפסה עכשיו – הדפים לא נשלחו שוב", "info", 4000)
-        else:
-            what = "הגדלות" if enlarge else "מגנטים"
-            self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} {what} · {n_pages} דפים", 5000)
+            return False
+        what = "הגדלות" if enlarge else "מגנטים"
+        self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} {what} · {n_pages} דפים", 5000)
+        return True
 
     def _save_pages_jpeg(self, pages: list) -> None:
         folder = QFileDialog.getExistingDirectory(self, "בחר תיקייה לשמירת דפי ההדפסה")
@@ -1214,7 +1264,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             return
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         for i, page in enumerate(pages, 1):
-            save_print_file(page, Path(folder) / f"MagnetStudio_{stamp}_{i:03d}.jpg")
+            save_print_file(open_page(page), Path(folder) / f"MagnetStudio_{stamp}_{i:03d}.jpg")
         log.info("Saved %d page(s) as JPEG to %s", len(pages), folder)
         self.toast.show_message(f"נשמרו {len(pages)} דפים כ-JPEG", "success", 3000)
 
@@ -1239,15 +1289,27 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             # cards like in MagnetOti – the card badge shows "הודפס ×n"
             self._count_sheets(job.page_count())
             if job.kind == "enlarge":
-                self._mark_enlargements_printed(job.meta.get("counts") or {})
+                self._mark_enlargements_printed(printed_enlargements(job))
             self._record_history(job)
+            self._warn_skipped(job)
         self.settings["print_count_total"] = self.queue.total_printed
         self.queue_panel.increment_print_counter(magnets)
         self.persist_settings("print done")  # counter on disk right away
         self.statusBar().showMessage(msg, 8000)
-        if not self.queue.waiting:
+        if not self.queue.waiting and not (job is not None and job.skipped):
             short = f"נשמר לקובץ PDF: {Path(msg.split(': ', 1)[1]).name}" if msg.startswith("נשמר: ") else msg
             self.toast.show_message(short, "success", 2500)
+
+    def _warn_skipped(self, job: PrintJob) -> None:
+        """Photos that could not be read were left out of the batch – say which (the others printed)."""
+        if not job.skipped:
+            return
+        names = [Path(str(job.photo_paths[i])).name for i in sorted(job.skipped) if i < len(job.photo_paths)]
+        shown = ", ".join(names[:3]) + (f" ועוד {len(names) - 3}" if len(names) > 3 else "")
+        reason = next(iter(job.skipped.values()))
+        self.toast.show_message(f"⚠ {len(names)} תמונות לא הודפסו ({reason}): {shown}. השאר הודפסו.",
+                                "error", 9000)
+        log.warning("Batch printed without %d unreadable photo(s): %s", len(names), ", ".join(names))
 
 
     def _on_failed(self, msg: str) -> None:
@@ -1331,7 +1393,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         if self.queue.printing_to_printer and not self._confirm_close_while_printing():
             event.ignore()
             return
-        QApplication.instance().removeEventFilter(self)
+        self._set_key_filter(False)
         self.thumbs.stop()
         self.enlarge_thumbs.stop()
         if self._builder is not None:          # a running QThread must not be destroyed with the window
