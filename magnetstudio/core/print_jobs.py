@@ -51,13 +51,21 @@ def magnets_per_page(mode: PrintMode, magnet_px: tuple[int, int] | None = None, 
 
 
 def build_pages(images: list[Image.Image], mode: PrintMode, **layout_opts) -> list[Image.Image]:
-    """Sheet: rows × cols grid. Thermal: one page per magnet. A4: best-fit sheets."""
+    """Sheet: rows × cols grid. Thermal: one page per magnet. A4: best-fit sheets.
+    layout_opts["gamma"] (printer colour management) is applied to the finished pages – the same pages
+    go to the printer, the print preview and "download JPEG"."""
     if mode == PrintMode.THERMAL:
-        return list(images)
-    if mode == PrintMode.SHEET:
-        return build_grid_sheets(images, **layout_opts)
-    return build_a4_sheets(images, **{k: v for k, v in layout_opts.items()
-                                      if k in ("margin_cm", "gap_cm", "crop_marks", "allow_rotate")})
+        pages = list(images)
+    elif mode == PrintMode.SHEET:
+        pages = build_grid_sheets(images, **layout_opts)
+    else:
+        pages = build_a4_sheets(images, **{k: v for k, v in layout_opts.items()
+                                           if k in ("margin_cm", "gap_cm", "crop_marks", "allow_rotate")})
+    gamma = float(layout_opts.get("gamma") or 1.0)
+    if abs(gamma - 1.0) >= 1e-3:
+        from magnetstudio.core.framer import apply_gamma
+        pages = [apply_gamma(p, gamma) for p in pages]
+    return pages
 
 
 def save_print_file(img: Image.Image, path: str | Path) -> Path:
@@ -95,6 +103,9 @@ class PrintJob:
     job_name: str = "MagnetStudio"
     layout_opts: dict = field(default_factory=dict)
     tag: str = ""                    # caller's id (e.g. queue card) – not used by the printer
+    border_px: int = 0               # plain border instead of a frame (enlargements)
+    kind: str = "magnet"             # "magnet" | "enlarge" – only magnets count on the magnet counter
+    meta: dict = field(default_factory=dict)   # caller data (e.g. enlargement copies per card)
 
     def _copies_for(self, i: int) -> int:
         if self.photo_copies:
@@ -114,14 +125,15 @@ class PrintJob:
         """Every magnet to print and the card id it belongs to (tag "id1,id2,…" ↔ photo_paths).
         Each photo is rendered once; its copies are the same image object, so they sit side by side."""
         from magnetstudio.core.framer import render_magnet
-        ids = self.tag.split(",") if self.tag else []
+        # enlargement jobs carry their card ids in meta (no tag → the print queue leaves the magnet cards alone)
+        ids = list(self.meta.get("ids") or (self.tag.split(",") if self.tag else []))
         imgs, owners = [], []
         total = len(self.photo_paths)
         for i, p in enumerate(self.photo_paths):
             n = self._copies_for(i)
             if n:
                 magnet = render_magnet(p, self.magnet_size, self.frame_path, self.photo_filter,
-                                       frame_landscape=self.frame_landscape_path)
+                                       frame_landscape=self.frame_landscape_path, border_px=self.border_px)
                 imgs += [magnet] * n
                 owners += [ids[i] if i < len(ids) else ""] * n
             if progress:
@@ -143,6 +155,6 @@ class PrintJob:
             n = self._copies_for(i)
             if n:
                 magnet = render_magnet(p, self.magnet_size, self.frame_path, self.photo_filter,
-                                       frame_landscape=self.frame_landscape_path)
+                                       frame_landscape=self.frame_landscape_path, border_px=self.border_px)
                 out += [magnet] * n
         return out

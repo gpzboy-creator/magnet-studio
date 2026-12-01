@@ -54,6 +54,24 @@ def is_printer_available(printer_name: str) -> bool:
     return not QPrinterInfo.printerInfo(printer_name).isNull()
 
 
+def printer_properties_command(printer_name: str | None, platform: str | None = None) -> list[str] | None:
+    """The command that opens the printer driver's own settings ("Properties" / printing preferences:
+    quality, finish, paper…) – what MagnetOti opens from the Windows print dialog. None for the PDF
+    target. Windows: printing preferences of that printer (rundll32 printui.dll /e). macOS: Printers &
+    Scanners. Linux: the CUPS page of the printer. Changes there become the driver defaults, which
+    every later print job picks up."""
+    import sys
+    from urllib.parse import quote
+    if is_dry_run(printer_name):
+        return None
+    platform = platform or sys.platform
+    if platform.startswith("win"):
+        return ["rundll32", "printui.dll,PrintUIEntry", "/e", "/n", printer_name]
+    if platform == "darwin":
+        return ["open", "/System/Library/PreferencePanes/PrintAndFax.prefPane"]
+    return ["xdg-open", f"http://localhost:631/printers/{quote(printer_name)}"]
+
+
 def media_size_mm(printer_name: str | None, nominal_mm: tuple[float, float], tolerance_mm: float = 12.0):
     """The printer driver's paper size that matches `nominal_mm` (e.g. Mitsubishi CP-D80DW "6x8" is
     158×206 mm, not 152×203). Returns (w, h) in mm, portrait, or None (PDF / no match)."""

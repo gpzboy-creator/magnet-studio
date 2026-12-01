@@ -2,7 +2,7 @@
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from magnetstudio.core.image_processor import fit_to_size, load_image
 from magnetstudio.core.sizes import DPI, get_size
@@ -28,10 +28,45 @@ def is_template(frame_path: str | Path | None) -> bool:
     return bool(frame_path) and Path(frame_path).suffix.lower() == ".json"
 
 
+def _fit_photo(photo: Image.Image, size_key: str, border_px: int = 0) -> tuple[Image.Image, int]:
+    """Crop/resize to the print size. With a border (enlargements) the photo is fitted to the inner
+    area; the caller pads it back with `add_border` after the filter ran. → (photo, border actually used)."""
+    if border_px <= 0:
+        return fit_to_size(photo, get_size(size_key)), 0
+    w, h = get_size(size_key).size_px
+    if (photo.width > photo.height) != (w > h) and w != h:
+        w, h = h, w
+    b = max(0, min(int(border_px), min(w, h) // 4))
+    return ImageOps.fit(photo, (w - 2 * b, h - 2 * b), method=Image.Resampling.LANCZOS), b
+
+
+def add_border(photo: Image.Image, border_px: int, color: str = "white") -> Image.Image:
+    """A plain border around a print (the enlargements' "frame thickness")."""
+    if border_px <= 0:
+        return photo
+    out = Image.new("RGB", (photo.width + 2 * border_px, photo.height + 2 * border_px), color)
+    out.paste(photo.convert("RGB"), (border_px, border_px))
+    out.info["dpi"] = (DPI, DPI)
+    return out
+
+
+def apply_gamma(img: Image.Image, gamma: float) -> Image.Image:
+    """Printer colour management (MagnetOti's Gamma slider): > 1 lightens the mid-tones, < 1 darkens.
+    Black and white stay put. 1.0 = unchanged."""
+    gamma = float(gamma or 1.0)
+    if abs(gamma - 1.0) < 1e-3:
+        return img
+    lut = [round(255 * (i / 255) ** (1 / gamma)) for i in range(256)]
+    out = img.convert("RGB").point(lut * 3)
+    out.info["dpi"] = img.info.get("dpi", (DPI, DPI))
+    return out
+
+
 def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
                   frame_path: str | Path | None = None,
                   photo_filter: PhotoFilter | None = None,
-                  frame_landscape: str | Path | None = None) -> Image.Image:
+                  frame_landscape: str | Path | None = None,
+                  border_px: int = 0) -> Image.Image:
     """Photo(s) → finished magnet.
 
     Order: load → fit/crop to print size → photo_filter (enhancer) → frame on top.
@@ -40,6 +75,7 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
     JSON pair (portrait + landscape): the variant matching the first photo's orientation.
     PNG pair: `frame_path` for portrait photos, `frame_landscape` for landscape ones (either may be
     missing – then the other one is used for every photo).
+    border_px (no frame – enlargements): a plain white border of that many pixels, inside the print size.
     """
     paths = [photo_paths] if isinstance(photo_paths, (str, Path)) else list(photo_paths)
     if is_template(frame_path):
@@ -47,9 +83,11 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
         from magnetstudio.core.templates import compose_auto, load_frame
         return compose_auto(load_frame(frame_path), [load_image(p) for p in paths],
                             photo_filter=photo_filter)
-    photo = fit_to_size(load_image(paths[0]), get_size(size_key))
+    photo, border = _fit_photo(load_image(paths[0]), size_key, 0 if frame_path or frame_landscape else border_px)
     if photo_filter:
         photo = photo_filter(photo)
+    if border:
+        return add_border(photo, border)
     frame = frame_path
     if frame_landscape and (photo.width > photo.height or not frame_path):
         frame = frame_landscape
@@ -58,7 +96,7 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
 
 def render_magnet_preview(photo_path: str | Path, size_key: str, frame_path: str | Path | None = None,
                           photo_filter: PhotoFilter | None = None, frame_landscape: str | Path | None = None,
-                          max_side: int = 420) -> Image.Image:
+                          max_side: int = 420, border_px: int = 0) -> Image.Image:
     """A small finished-magnet image for the photo grid – same pipeline as printing, but the photo
     is decoded at reduced size (JPEG draft mode), so 50+ thumbnails render in seconds."""
     from PIL import ImageOps
@@ -69,13 +107,13 @@ def render_magnet_preview(photo_path: str | Path, size_key: str, frame_path: str
         from magnetstudio.core.templates import compose_auto, load_frame
         out = compose_auto(load_frame(frame_path), [photo], photo_filter=photo_filter)
     else:
-        photo = fit_to_size(photo, get_size(size_key))
+        photo, border = _fit_photo(photo, size_key, 0 if frame_path or frame_landscape else border_px)
         if photo_filter:
             photo = photo_filter(photo)
         frame = frame_path
         if frame_landscape and (photo.width > photo.height or not frame_path):
             frame = frame_landscape
-        out = apply_frame(photo, frame)
+        out = add_border(photo, border) if border else apply_frame(photo, frame)
     out.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     return out
 

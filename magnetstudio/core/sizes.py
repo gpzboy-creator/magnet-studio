@@ -37,6 +37,15 @@ MAGNET_SIZES: dict[str, MagnetSize] = {
     "5x15_strip": MagnetSize("5x15_strip", 5, 15),  # photo-booth strip
 }
 
+# Photo prints that are not magnets – the "enlargements" screen (starred photos printed bigger, plain border).
+PHOTO_SIZES: dict[str, MagnetSize] = {
+    "10x15": MagnetSize("10x15", 10, 15),
+    "13x18": MagnetSize("13x18", 13, 18),
+}
+# Enlargement sizes offered in the enlargements screen (order = combo order)
+ENLARGE_SIZES: tuple[str, ...] = ("7.5x10", "10x15", "13x18", "15x20")
+DEFAULT_ENLARGE_SIZE = "10x15"
+
 A4_CM = (21.0, 29.7)
 A4_PX = (cm_to_px(A4_CM[0]), cm_to_px(A4_CM[1]))  # 2480 x 3508
 
@@ -80,7 +89,8 @@ def mm_to_px(mm: float, dpi: int = DPI) -> int:
 
 
 def get_size(key: str) -> MagnetSize:
-    try:
-        return MAGNET_SIZES[key]
-    except KeyError:
-        raise ValueError(f"Unknown magnet size: {key!r}. Options: {list(MAGNET_SIZES)}")
+    """A magnet size, or a photo print size (enlargements)."""
+    size = MAGNET_SIZES.get(key) or PHOTO_SIZES.get(key)
+    if size is None:
+        raise ValueError(f"Unknown size: {key!r}. Options: {list(MAGNET_SIZES) + list(PHOTO_SIZES)}")
+    return size

@@ -452,6 +452,14 @@ def app_qss() -> str:
     QPushButton[chip="true"]:checked {{ background: {C.BG_HIGHLIGHT}; color: {C.ACCENT_CYAN}; border-color: {C.ACCENT_CYAN}; }}
     QPushButton[tonal="true"] {{ background: {C.BG_HIGHLIGHT}; color: {C.ACCENT_CYAN}; border: none; border-radius: 10px; }}
     QPushButton[tonal="true"]:hover {{ background: {C.ACCENT_TINT}; }}
+    QPushButton[chip="true"]:disabled, QPushButton[tonal="true"]:disabled, QComboBox#SizeChip:disabled {{
+        background: {C.BG_ROOT}; color: {C.TEXT_MUTED}; border-color: {C.BORDER_SUBTLE}; }}
+    QPushButton#EnlargeChip {{ background: {C.ACCENT_WARM}; color: #1F1300; border: 1px solid {C.ACCENT_WARM};
+                               border-radius: 16px; padding: 7px 16px; font-weight: 700; }}
+    QPushButton#EnlargeChip:hover {{ border-color: {C.TEXT_PRIMARY}; }}
+    QPushButton#EnlargeChip:checked {{ background: {C.BG_CARD}; color: {C.TEXT_PRIMARY}; border: 2px solid {C.ACCENT_WARM}; }}
+    #EnlargeBar {{ background: {C.BG_CARD}; border-bottom: 1px solid {C.BORDER_SUBTLE}; }}
+    #EnlargeBar #PanelHeading {{ color: {C.TEXT_PRIMARY}; }}
     QComboBox#SizeChip {{ background: {C.BG_HIGHLIGHT}; color: {C.ACCENT_CYAN}; border: none; border-radius: 16px;
                           padding: 6px 14px; font-weight: 700; }}
     #PrintPanel {{ background: {C.BG_CARD}; border-left: 1px solid {C.BORDER_SUBTLE}; }}

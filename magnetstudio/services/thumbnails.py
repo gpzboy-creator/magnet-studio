@@ -26,6 +26,7 @@ class ThumbParams:
     frame_landscape: str | None = None
     photo_filter: object = None
     max_side: int = 420
+    border_px: int = 0          # enlargements: plain border instead of a frame
 
 
 # Running renderers are kept alive here: Qt aborts the process if a QThread object is destroyed while
@@ -89,7 +90,7 @@ class ThumbnailRenderer(QThread):
                 gen, path, params = self._todo.pop(item_id)
             try:
                 img = render_magnet_preview(path, params.size_key, params.frame_path, params.photo_filter,
-                                            params.frame_landscape, params.max_side)
+                                            params.frame_landscape, params.max_side, params.border_px)
                 self.ready.emit(item_id, gen, QImage(ImageQt(img.convert("RGB"))).copy())
             except Exception as e:  # noqa: BLE001 – a bad file must not stop the other thumbnails
                 log.warning("Thumbnail failed for %s: %s", path, e)

@@ -215,7 +215,9 @@ class PrintQueueController(QObject):
                 self._set_stage(item, Stage.FAILED, error)
 
     def _on_succeeded(self, msg: str) -> None:
-        n = self.active_job.magnet_count() if self.active_job else 0
+        job = self.active_job
+        # enlargements are photos, not magnets – they count as printed sheets only (the window does that)
+        n = job.magnet_count() if job is not None and job.kind == "magnet" else 0
         self.session_printed += n
         self.total_printed += n
         self._finish_item(True)

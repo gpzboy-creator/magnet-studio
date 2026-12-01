@@ -1,13 +1,15 @@
 """Main window – MagnetOti-style layout (light by default), plus the live print queue.
 
 ┌ TopBar: MagnetStudio · ⚙ 🎨 ✨ · zoom ·················· sheets printed · cost · reset event ┐
-├ ToolRow: upload · size · enhancer · frames: [template ▾] portrait PNG · landscape PNG · none · ⚡ live ┤
+├ ToolRow: ★ enlargements · upload · size · enhancer · frames: [▾] portrait PNG · landscape PNG · none · ⚡ live ┤
 │ Print panel (right)  │  Photo grid: card = finished magnet + ☆ + copies (− n +)  │ Live queue (left, │
 │ printer · paper ·    │                                                           │ optional)         │
 │ rows × cols · marks  │                                                           │                   │
 │ margins · 🖨 print   │                                                           │                   │
 └ Status: ready · photos/copies · exposure · contrast · sharpness · today N sheets · version ─────────┘
 Layout is right-to-left (Hebrew). Printing "all" = one sheet job with every card's copies.
+"★ הגדלות" swaps the grid for the enlargements screen (starred photos, bigger size, plain border, own copies);
+the print panel (incl. Gamma, driver Properties) serves both, with rows × cols kept per screen.
 """
 import datetime
 import logging
@@ -16,25 +18,27 @@ import shutil
 from pathlib import Path
 
 from PIL.ImageQt import ImageQt
-from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QProcess, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QPixmap
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QProgressDialog, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
                              QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSlider,
-                             QSpinBox, QSplitter, QTextEdit, QToolButton, QVBoxLayout, QWidget,
+                             QSpinBox, QSplitter, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget,
                              QMainWindow)
 
 from magnetstudio import __version__, paths
 from magnetstudio.core.framer import is_template, make_enhance_filter, render_magnet
 from magnetstudio.core.layout import auto_grid, plan_grid
 from magnetstudio.core.settings import save_settings
-from magnetstudio.core.sizes import MAGNET_SIZES, PAPER_SIZES, get_size
+from magnetstudio.core.sizes import DEFAULT_ENLARGE_SIZE, ENLARGE_SIZES, MAGNET_SIZES, PAPER_SIZES, get_size
 from magnetstudio.core.templates import load_template
 from magnetstudio.core.watcher import FolderWatcher
 from magnetstudio.services.print_queue import PrintQueueController, QueueItem, Stage
 from magnetstudio.services.page_builder import PageBuilder
 from magnetstudio.services.printer import (DRY_RUN_PRINTER, PrintJob, PrintMode, get_available_printers,
-                                          is_dry_run, is_printer_available, media_size_mm)
+                                          is_dry_run, is_printer_available, media_size_mm,
+                                          printer_properties_command)
 from magnetstudio.services.thumbnails import ThumbnailRenderer, ThumbParams
+from magnetstudio.ui.components.enlarge_view import EnlargeView
 from magnetstudio.ui.components.photo_grid import PhotoGrid
 from magnetstudio.ui.components.queue_panel import QueueItemStatus, QueuePanel
 from magnetstudio.ui.designer import TemplateDesigner
@@ -103,8 +107,20 @@ class MainWindow(QMainWindow):
         self.thumbs.ready.connect(self._on_thumb)
         self.thumbs.failed.connect(lambda item_id, msg: self.grid.cards.get(item_id) and
                                    self.grid.cards[item_id].set_badge("שגיאה", ThemeColors.ACCENT_CORAL))
+        # enlargements (starred photos, printed bigger without the magnet frame) – own thumbnails
+        self.enlarge_thumbs = ThumbnailRenderer(self)
+        self.enlarge_thumbs.ready.connect(self._on_enlarge_thumb)
+        self._enlarge_printed: dict[str, int] = {}
         self._rethumb_timer = QTimer(self, singleShot=True, interval=350, timeout=self._rerender_thumbs)
         self.setAcceptDrops(True)
+        # rows × cols per screen: the magnets and the enlargements share the print panel
+        self._view = "magnets"
+        if settings.get("enlarge_size") not in ENLARGE_SIZES:
+            settings["enlarge_size"] = DEFAULT_ENLARGE_SIZE
+        enl = (int(settings.get("enlarge_rows") or 0), int(settings.get("enlarge_cols") or 0))
+        self._layouts = {"magnets": (int(settings.get("sheet_rows", 2)), int(settings.get("sheet_cols", 2))),
+                         "enlarge": enl if all(enl) else auto_grid(get_size(settings["enlarge_size"]).size_px,
+                                                                   settings.get("paper", "15x20"))}
 
         self.setWindowTitle("MagnetStudio")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
@@ -136,7 +152,28 @@ class MainWindow(QMainWindow):
         self.grid.card_double_clicked.connect(self._show_large)
         self.grid.copies_changed.connect(lambda *_: self._update_summary())
         self.grid.remove_requested.connect(self._remove_photo)
+        self.grid.star_toggled.connect(self._on_star)
         self.grid.set_card_width(int(self.settings.get("card_width", 250)))
+
+        # ---- enlargements screen (same place as the grid; "★ הגדלות" switches)
+        s = self.settings
+        self.enlarge_view = EnlargeView(s["enlarge_size"], int(s.get("enlarge_border_px") or 0),
+                                        int(s.get("enlarge_start_copies", 1)))
+        ev = self.enlarge_view
+        ev.grid.set_card_width(self.grid.card_width)
+        ev.grid.copies_changed.connect(lambda *_: self._update_summary())
+        ev.grid.card_double_clicked.connect(lambda i: self._show_large(i, enlarge=True))
+        ev.grid.remove_requested.connect(lambda i: self._set_starred(i, False))
+        ev.grid.star_toggled.connect(lambda i, on: on or self._set_starred(i, False))
+        ev.grid.card_clicked.connect(self._select_item)
+        ev.size_changed.connect(self._on_enlarge_size)
+        ev.border_changed.connect(self._on_enlarge_border)
+        ev.start_changed.connect(self._on_enlarge_start)
+        ev.reset_requested.connect(self._reset_enlargements)
+        ev.upload_clicked.connect(lambda: self._open_photo(star=True))
+        self.center = QStackedWidget()
+        self.center.addWidget(self.grid)
+        self.center.addWidget(self.enlarge_view)
 
         # ---- live queue (left side in RTL): status chips + cards (ui/components/queue_panel.py)
         self.queue_panel = QueuePanel()
@@ -155,7 +192,7 @@ class MainWindow(QMainWindow):
         split.setChildrenCollapsible(False)
         split.setHandleWidth(1)
         split.addWidget(panel)
-        split.addWidget(self.grid)
+        split.addWidget(self.center)
         split.addWidget(self.queue_panel)
         split.setStretchFactor(1, 1)
         split.setSizes([330, 900, 460])
@@ -252,6 +289,13 @@ class MainWindow(QMainWindow):
         none_btn = QPushButton("ללא מסגרת")
         none_btn.setProperty("chip", True)
         none_btn.clicked.connect(self._clear_frames)
+        self.none_btn = none_btn
+
+        self.enlarge_btn = QPushButton()
+        self.enlarge_btn.setObjectName("EnlargeChip")
+        self.enlarge_btn.setCheckable(True)
+        self.enlarge_btn.setToolTip("מסך ההגדלות: תמונות שסומנו בכוכב, להדפסה בגודל אחר בלי מסגרת המגנט")
+        self.enlarge_btn.toggled.connect(lambda on: self._set_view("enlarge" if on else "magnets"))
 
         self.live_btn = QPushButton("⚡ תור חי")
         self.live_btn.setProperty("chip", True)
@@ -272,7 +316,7 @@ class MainWindow(QMainWindow):
         self.start_btn.toggled.connect(self._toggle_start_copies)
         self._label_start_btn()
 
-        for w in (upload, self.size_box, self.start_btn, enhance_btn):
+        for w in (self.enlarge_btn, upload, self.size_box, self.start_btn, enhance_btn):
             lay.addWidget(w)
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.VLine)
@@ -307,9 +351,16 @@ class MainWindow(QMainWindow):
         self.printer_box = QComboBox()
         self.printer_box.currentIndexChanged.connect(self._update_printer_chip)
         self.printer_box.currentIndexChanged.connect(lambda *_: self._update_media())
-        refresh_btn = QPushButton("🖨  בחר מדפסת / רענן")
+        refresh_btn = QPushButton("🖨  רענן מדפסות")
         refresh_btn.setProperty("tonal", True)
+        refresh_btn.setToolTip("חיפוש מחדש של המדפסות המחוברות")
         refresh_btn.clicked.connect(self._refresh_printers)
+        self.props_btn = QPushButton("⚙  מאפייני מדפסת")
+        self.props_btn.setProperty("tonal", True)
+        self.props_btn.setToolTip("הגדרות הדרייבר של המדפסת (Properties): איכות, גימור, נייר. "
+                                  "מה שנקבע שם חל על כל ההדפסות הבאות")
+        self.props_btn.clicked.connect(self._open_printer_properties)
+        self._props_proc: QProcess | None = None
 
         self.paper_box = QComboBox()
         for key, paper in PAPER_SIZES.items():
@@ -318,10 +369,10 @@ class MainWindow(QMainWindow):
         self.paper_box.currentIndexChanged.connect(self._on_paper_changed)
 
         self.rows_box, self.cols_box = QSpinBox(), QSpinBox()
-        for box, key in ((self.rows_box, "sheet_rows"), (self.cols_box, "sheet_cols")):
+        for box, value in zip((self.rows_box, self.cols_box), self._layouts["magnets"]):
             box.setRange(1, 6)
-            box.setValue(int(s.get(key, 2)))
-            box.valueChanged.connect(lambda *_: self._update_summary())
+            box.setValue(value)
+            box.valueChanged.connect(self._on_grid_spin)
 
         self.marks_check = QCheckBox("סימוני חיתוך")
         self.marks_check.setChecked(bool(s.get("crop_marks")))
@@ -351,6 +402,23 @@ class MainWindow(QMainWindow):
         self.fill_sheet = QCheckBox("לחכות לדף מלא לפני הדפסה")
         self.fill_sheet.setChecked(bool(s.get("hot_fill_sheet", True)))
         self.fill_sheet.setToolTip("במצב דף מגנטים: תמונות מ-Hot Folder מצטברות עד שהדף מתמלא (לא מבזבז נייר)")
+
+        # colour management (MagnetOti): Gamma on the finished pages + "remember my choice"
+        self.gamma_slider = QSlider(Qt.Orientation.Horizontal)
+        self.gamma_slider.setRange(50, 200)
+        self.gamma_slider.setPageStep(10)
+        self.gamma_slider.setValue(round(float(s.get("gamma") or 1.0) * 100) if s.get("gamma_remember") else 100)
+        self.gamma_slider.setToolTip("Gamma להדפסה: מעל 1.00 מבהיר את הגוונים האמצעיים, מתחת ל-1.00 מכהה.\n"
+                                     "חל על הדפים שנשלחים למדפסת, בתצוגה המקדימה ובהורדת JPEG")
+        self.gamma_val = QLabel()
+        self.gamma_val.setMinimumWidth(36)
+        self.gamma_val.setToolTip("לחיצה כפולה מחזירה ל-1.00")
+        self.gamma_val.mouseDoubleClickEvent = lambda _e: self.gamma_slider.setValue(100)
+        self.gamma_slider.valueChanged.connect(self._on_gamma)
+        self.gamma_remember = QCheckBox("זכור את הבחירה שלי")
+        self.gamma_remember.setChecked(bool(s.get("gamma_remember")))
+        self.gamma_remember.setToolTip("כבוי: Gamma חוזר ל-1.00 בכל הפעלה של התוכנה")
+        self._on_gamma(self.gamma_slider.value())
 
         self.summary_lbl = QLabel()
         self.summary_lbl.setObjectName("SummaryBox")
@@ -384,7 +452,11 @@ class MainWindow(QMainWindow):
         pl.addWidget(self.count_lbl)
         pl.addLayout(_field("מצב הדפסה", self.mode_box))
         pl.addLayout(_field("מדפסת", self.printer_box))
-        pl.addWidget(refresh_btn)
+        prow = QHBoxLayout()
+        prow.setSpacing(6)
+        prow.addWidget(refresh_btn)
+        prow.addWidget(self.props_btn)
+        pl.addLayout(prow)
         self.sheet_box = QWidget()
         sl = QVBoxLayout(self.sheet_box)
         sl.setContentsMargins(0, 0, 0, 0)
@@ -410,6 +482,16 @@ class MainWindow(QMainWindow):
             mg.addWidget(self.margin_boxes[i], (i // 2) * 2 + 1, i % 2)
         sl.addLayout(mg)
         pl.addWidget(self.sheet_box)
+        pl.addWidget(_section("ניהול צבע"))
+        grow = QHBoxLayout()
+        grow.setSpacing(8)
+        gname = QLabel("Gamma")
+        gname.setObjectName("Dim")
+        grow.addWidget(gname)
+        grow.addWidget(self.gamma_slider, 1)
+        grow.addWidget(self.gamma_val)
+        pl.addLayout(grow)
+        pl.addWidget(self.gamma_remember)
         pl.addWidget(_section("Hot Folder"))
         pl.addLayout(_field("כמות לתמונה חדשה", self.copies_box))
         pl.addWidget(self.auto_print)
@@ -495,6 +577,7 @@ class MainWindow(QMainWindow):
 
     def _update_printer_chip(self) -> None:
         name = self.printer_box.currentText()
+        self.props_btn.setEnabled(not is_dry_run(name))
         if self.queue.is_busy:
             state = "printing"
         elif is_dry_run(name):
@@ -504,6 +587,35 @@ class MainWindow(QMainWindow):
         self.queue_panel.set_printer_state("PDF" if is_dry_run(name) else name,
                                            state in ("ready", "printing"),
                                            {"printing": "busy", "dry": "test"}.get(state))
+
+    def _open_printer_properties(self) -> None:
+        """The driver's own settings window (MagnetOti: print dialog → Properties). It is modal to the
+        driver, so the media size is read again when it closes (the paper may have changed)."""
+        name = self.printer_box.currentText()
+        cmd = printer_properties_command(name)
+        if cmd is None:
+            self.toast.show_message("לקובץ PDF אין הגדרות מדפסת – בחרו מדפסת אמיתית", "info")
+            return
+        if self._props_proc is not None and self._props_proc.state() != QProcess.ProcessState.NotRunning:
+            self.toast.show_message("חלון מאפייני המדפסת כבר פתוח", "info")
+            return
+        proc = QProcess(self)
+        proc.finished.connect(lambda *_: (self._update_media(),
+                                          self.statusBar().showMessage(f"הגדרות המדפסת עודכנו: {name}", 4000)))
+        proc.errorOccurred.connect(lambda err: log.error("Printer properties (%s) failed: %s", name, err))
+        log.info("Opening printer properties: %s", cmd)
+        proc.start(cmd[0], cmd[1:])
+        if not proc.waitForStarted(3000):
+            self.toast.show_message("לא הצלחתי לפתוח את הגדרות המדפסת", "error")
+            return
+        self._props_proc = proc
+        self.statusBar().showMessage(f"נפתחו הגדרות המדפסת {name} – סגרו את החלון כדי לחזור", 6000)
+
+    def _gamma(self) -> float:
+        return self.gamma_slider.value() / 100
+
+    def _on_gamma(self, value: int) -> None:
+        self.gamma_val.setText(ltr(f"{value / 100:.2f}"))
 
     def _printer_key(self) -> str:
         return {PrintMode.A4.value: "a4_printer", PrintMode.SHEET.value: "sheet_printer"}.get(
@@ -589,6 +701,7 @@ class MainWindow(QMainWindow):
             self.toast.show_message("אי אפשר להסיר תמונה שנמצאת בהדפסה", "info")
             return
         self.grid.remove_card(item_id)
+        self.enlarge_view.grid.remove_card(item_id)
         self.queue_panel.remove_card(item_id)
         self.queue.items.pop(item_id, None)
         self._update_summary()
@@ -633,12 +746,20 @@ class MainWindow(QMainWindow):
             self.toast.show_message(f"עותק נוסף: {self.queue.items[item_id].name}", "info", 2000)
 
     # ================================================================ grid / thumbnails
-    def _open_photo(self) -> None:
+    def _open_photo(self, star: bool = False) -> None:
+        """Upload photos. star=True (from the enlargements screen): they also go to the enlargements."""
         files, _ = QFileDialog.getOpenFileNames(self, "בחר תמונות", "", "Images (*.jpg *.jpeg *.png *.webp)")
-        for i, p in enumerate(files):
-            self.add_photo(p, "manual", select=(i == len(files) - 1))
+        self._add_files(files, "manual", star=star)
         if files:
-            self.toast.show_message(f"הועלו {len(files)} תמונות", "success", 2500)
+            self.toast.show_message(f"הועלו {len(files)} תמונות" + (" להגדלות" if star else ""), "success", 2500)
+
+    def _add_files(self, files: list[str], source: str, star: bool = False) -> None:
+        for i, p in enumerate(files):
+            item = self.queue.find_by_path(p) if star else None
+            if item is None:
+                item = self.add_photo(p, source, select=(i == len(files) - 1))
+            if star:
+                self._set_starred(item.id, True)
 
     def _thumb_params(self) -> ThumbParams:
         frame = self.frame_box.currentData()
@@ -646,13 +767,19 @@ class MainWindow(QMainWindow):
                            None if is_template(frame) else self.settings.get("frame_landscape"),
                            make_enhance_filter(self.settings), max_side=520)
 
+    def _enlarge_params(self) -> ThumbParams:
+        ev = self.enlarge_view
+        return ThumbParams(ev.size_key(), None, None, make_enhance_filter(self.settings), max_side=520,
+                           border_px=ev.border_px())
+
     def _rerender_thumbs(self) -> None:
-        self.thumbs.invalidate()
-        params = self._thumb_params()
-        for item_id in self.grid.order:
-            item = self.queue.get(item_id)
-            if item:
-                self.thumbs.request(item_id, item.path, params)
+        for renderer, grid, params in ((self.thumbs, self.grid, self._thumb_params()),
+                                       (self.enlarge_thumbs, self.enlarge_view.grid, self._enlarge_params())):
+            renderer.invalidate()
+            for item_id in grid.order:
+                item = self.queue.get(item_id)
+                if item:
+                    renderer.request(item_id, item.path, params)
 
     def _refresh_preview(self) -> None:
         """Frame / size / enhancer / sliders changed → re-render every card (debounced)."""
@@ -662,18 +789,29 @@ class MainWindow(QMainWindow):
         if gen == self.thumbs.generation and item_id in self.grid.cards:
             self.grid.cards[item_id].set_image(img)
 
+    def _on_enlarge_thumb(self, item_id: str, gen: int, img) -> None:
+        cards = self.enlarge_view.grid.cards
+        if gen == self.enlarge_thumbs.generation and item_id in cards:
+            cards[item_id].set_image(img)
+
     def _zoom_cards(self, delta: int) -> None:
         self.grid.set_card_width(self.grid.card_width + delta)
+        self.enlarge_view.grid.set_card_width(self.grid.card_width)
         self.settings["card_width"] = self.grid.card_width
 
-    def _show_large(self, item_id: str) -> None:
+    def _show_large(self, item_id: str, enlarge: bool = False) -> None:
         item = self.queue.get(item_id)
         if item is None:
             return
         try:
-            frame = self.frame_box.currentData()
-            img = render_magnet(item.path, self.size_box.currentData(), frame, make_enhance_filter(self.settings),
-                                frame_landscape=None if is_template(frame) else self.settings.get("frame_landscape"))
+            if enlarge:
+                ev = self.enlarge_view
+                img = render_magnet(item.path, ev.size_key(), None, make_enhance_filter(self.settings),
+                                    border_px=ev.border_px())
+            else:
+                frame = self.frame_box.currentData()
+                img = render_magnet(item.path, self.size_box.currentData(), frame, make_enhance_filter(self.settings),
+                                    frame_landscape=None if is_template(frame) else self.settings.get("frame_landscape"))
         except Exception as e:
             log.exception("Large preview failed for %s", item.path)
             self.toast.show_message(f"שגיאה בתצוגה: {e}", "error")
@@ -699,13 +837,98 @@ class MainWindow(QMainWindow):
         self.queue_panel.setVisible(on)
         self.settings["show_live_queue"] = on
 
-    def _update_summary(self) -> None:
-        """Counts under the grid / on the print button: photos · copies · sheets."""
-        if not hasattr(self, "grid"):
+    # ================================================================ enlargements (הגדלות)
+    def _active_grid(self) -> PhotoGrid:
+        return self.enlarge_view.grid if self._view == "enlarge" else self.grid
+
+    def _set_view(self, view: str) -> None:
+        """Magnets ↔ enlargements. The print panel stays; rows × cols switch to that screen's layout."""
+        self._view = view
+        enlarge = view == "enlarge"
+        self.center.setCurrentWidget(self.enlarge_view if enlarge else self.grid)
+        if self.enlarge_btn.isChecked() != enlarge:
+            self.enlarge_btn.setChecked(enlarge)
+        # magnet-only tools have no meaning for enlargements
+        for w in (self.size_box, self.start_btn, self.frame_box, self.portrait_btn, self.landscape_btn,
+                  self.none_btn):
+            w.setEnabled(not enlarge)
+        self._show_layout()
+        self._update_summary()
+
+    def _show_layout(self) -> None:
+        rows, cols = self._layouts[self._view]
+        for box, v in ((self.rows_box, rows), (self.cols_box, cols)):
+            box.blockSignals(True)
+            box.setValue(v)
+            box.blockSignals(False)
+
+    def _on_grid_spin(self) -> None:
+        self._layouts[self._view] = (self.rows_box.value(), self.cols_box.value())
+        self._update_summary()
+
+    def _on_star(self, item_id: str, on: bool) -> None:
+        """☆ on a main-grid card: the photo joins / leaves the enlargements."""
+        ev = self.enlarge_view
+        item = self.queue.get(item_id)
+        if on and item is not None and item_id not in ev.grid.cards:
+            card = ev.grid.add_card(item_id, item.name)
+            card.set_starred(True)
+            card.set_copies(ev.start_copies())
+            done = self._enlarge_printed.get(item_id)
+            if done:
+                card.set_badge(f"הודפס ×{done}", ThemeColors.ACCENT_MINT)
+            self.enlarge_thumbs.request(item_id, item.path, self._enlarge_params())
+        elif not on and item_id in ev.grid.cards:
+            ev.grid.remove_card(item_id)
+        self._update_summary()
+
+    def _set_starred(self, item_id: str, on: bool) -> None:
+        card = self.grid.cards.get(item_id)
+        if card is not None and card.is_starred() != on:
+            card.set_starred(on, emit=True)        # → star_toggled → _on_star
+
+    def _on_enlarge_size(self, key: str) -> None:
+        self.settings["enlarge_size"] = key
+        self._layouts["enlarge"] = auto_grid(get_size(key).size_px, self.paper_box.currentData())
+        if self._view == "enlarge":
+            self._show_layout()
+        self._update_summary()
+        self._refresh_preview()
+
+    def _on_enlarge_border(self, px: int) -> None:
+        self.settings["enlarge_border_px"] = int(px)
+        self._refresh_preview()
+
+    def _on_enlarge_start(self, n: int) -> None:
+        old = 1 - n
+        self.settings["enlarge_start_copies"] = n
+        for item_id, card in self.enlarge_view.grid.cards.items():   # untouched cards follow the switch
+            if card.copies() == old and not self._enlarge_printed.get(item_id):
+                card.set_copies(n)
+        self._update_summary()
+
+    def _reset_enlargements(self) -> None:
+        ids = list(self.enlarge_view.grid.order)
+        if not ids:
             return
-        photos, copies = len(self.grid.order), self.grid.total_copies()
+        if QMessageBox.question(self, "איפוס הגדלות", f"להסיר את כל {len(ids)} התמונות מרשימת ההגדלות?\n"
+                                "התמונות עצמן נשארות במסך הראשי.") != QMessageBox.StandardButton.Yes:
+            return
+        for item_id in ids:
+            self._set_starred(item_id, False)
+        self.toast.show_message("ההגדלות אופסו", "success")
+
+    def _update_summary(self) -> None:
+        """Counts under the grid / on the print button: photos · copies · sheets (of the screen shown)."""
+        if not hasattr(self, "enlarge_view"):
+            return
+        ev = self.enlarge_view
+        ev.update_hint()
+        self.enlarge_btn.setText(ltr(f"★ הגדלות ({len(ev.grid.order)})"))
+        grid = self._active_grid()
+        photos, copies = len(grid.order), grid.total_copies()
         sheets = self._sheets_for(copies)
-        self.count_lbl.setText(ltr(f"🖼 {photos} תמונות"))
+        self.count_lbl.setText(ltr(f"★ {photos} הגדלות" if self._view == "enlarge" else f"🖼 {photos} תמונות"))
         frames = sum(1 for f in (self.frame_box.currentData(), self.settings.get("frame_landscape")) if f)
         self.summary_lbl.setText(self._summary_html(copies, sheets))
         self.print_btn.setText(f"🖨  הדפס ({copies})" if copies else "🖨  הדפס")
@@ -735,15 +958,19 @@ class MainWindow(QMainWindow):
             lines.append(f"📄 סה״כ עמודים: <b>{sheets}</b>")
         return "<br>".join(lines)
 
-    def _sheets_for(self, magnets: int) -> int:
+    def _size_key(self, view: str | None = None) -> str:
+        return self.enlarge_view.size_key() if (view or self._view) == "enlarge" else self.size_box.currentData()
+
+    def _sheets_for(self, magnets: int, view: str | None = None) -> int:
         if magnets <= 0:
             return 0
         mode = self.mode_box.currentData()
         if mode == PrintMode.SHEET.value:
-            return math.ceil(magnets / max(1, self.rows_box.value() * self.cols_box.value()))
+            rows, cols = self._layouts[view or self._view]
+            return math.ceil(magnets / max(1, rows * cols))
         if mode == PrintMode.A4.value:
             try:
-                per = plan_grid(get_size(self.size_box.currentData()).size_px,
+                per = plan_grid(get_size(self._size_key(view)).size_px,
                                 self.settings["a4_margin_cm"], self.settings["a4_gap_cm"]).per_page
             except ValueError:
                 per = 1
@@ -759,9 +986,11 @@ class MainWindow(QMainWindow):
             self._update_summary()
 
     def _on_paper_changed(self) -> None:
-        rows, cols = auto_grid(get_size(self.size_box.currentData()).size_px, self.paper_box.currentData())
-        self.rows_box.setValue(rows)
-        self.cols_box.setValue(cols)
+        """New paper (or magnet size): best-fit rows × cols for both screens."""
+        paper = self.paper_box.currentData()
+        self._layouts["magnets"] = auto_grid(get_size(self.size_box.currentData()).size_px, paper)
+        self._layouts["enlarge"] = auto_grid(get_size(self.enlarge_view.size_key()).size_px, paper)
+        self._show_layout()
         self._update_media()
 
     def _update_media(self) -> None:
@@ -850,7 +1079,10 @@ class MainWindow(QMainWindow):
         self.settings.update(magnet_size=self.size_box.currentData(),
                              print_mode=self.mode_box.currentData(),
                              paper=self.paper_box.currentData(),
-                             sheet_rows=self.rows_box.value(), sheet_cols=self.cols_box.value(),
+                             sheet_rows=self._layouts["magnets"][0], sheet_cols=self._layouts["magnets"][1],
+                             enlarge_rows=self._layouts["enlarge"][0], enlarge_cols=self._layouts["enlarge"][1],
+                             gamma=self._gamma() if self.gamma_remember.isChecked() else 1.0,
+                             gamma_remember=self.gamma_remember.isChecked(),
                              sheet_margins_mm=[b.value() for b in self.margin_boxes],
                              crop_marks=self.marks_check.isChecked(),
                              mark_width=self.mark_width_box.currentData(),
@@ -875,10 +1107,10 @@ class MainWindow(QMainWindow):
             e.acceptProposedAction()
 
     def dropEvent(self, e) -> None:
+        """Dropped photos join the event; on the enlargements screen they are also starred."""
         paths = [u.toLocalFile() for u in e.mimeData().urls()
                  if Path(u.toLocalFile()).suffix.lower() in IMAGE_EXTS]
-        for i, p in enumerate(paths):
-            self.add_photo(p, "drop", select=(i == len(paths) - 1))
+        self._add_files(paths, "drop", star=self._view == "enlarge")
 
     # ================================================================ frames / designer
     def _reload_frames(self, select: str | None = None) -> None:
@@ -999,14 +1231,30 @@ class MainWindow(QMainWindow):
         """The controller's job_factory: what to print comes from the current UI choices."""
         return self._make_job(item.path, copies, item.id)
 
-    def _layout_opts(self) -> dict:
-        return {"paper": self.paper_box.currentData(), "rows": self.rows_box.value(), "cols": self.cols_box.value(),
+    def _layout_opts(self, view: str = "magnets") -> dict:
+        rows, cols = self._layouts[view]
+        return {"paper": self.paper_box.currentData(), "rows": rows, "cols": cols, "gamma": self._gamma(),
                 "margins_mm": tuple(b.value() for b in self.margin_boxes), "crop_marks": self.marks_check.isChecked(),
                 "mark_width": self.mark_width_box.currentData(), "paper_mm": self._media_mm,
                 "margin_cm": self.settings["a4_margin_cm"], "gap_cm": self.settings["a4_gap_cm"]}
 
-    def _make_job(self, photo_path: str | list[str], copies: int | list[int], tag: str = "") -> PrintJob:
+    def _make_job(self, photo_path: str | list[str], copies: int | list[int], tag: str = "",
+                  view: str = "magnets") -> PrintJob:
         photos = [photo_path] if isinstance(photo_path, str) else list(photo_path)
+        if view == "enlarge":
+            # enlargements: bigger photo size, plain border, no magnet frame; not tracked as magnets
+            ev = self.enlarge_view
+            return PrintJob(
+                mode=PrintMode(self.mode_box.currentData()),
+                printer_name=self.printer_box.currentText() or DRY_RUN_PRINTER,
+                photo_paths=photos, magnet_size=ev.size_key(), border_px=ev.border_px(),
+                photo_filter=make_enhance_filter(self.settings),
+                copies=copies if isinstance(copies, int) else 1,
+                photo_copies=[] if isinstance(copies, int) else list(copies),
+                out_dir=paths.resolve_output_dir(self.settings.get("output_folder")),
+                job_name=f"MagnetStudio – הגדלות ({len(photos)})",
+                layout_opts=self._layout_opts("enlarge"), kind="enlarge",
+                meta={"ids": tag.split(",") if tag else []})
         frame = self.frame_box.currentData()
         return PrintJob(
             mode=PrintMode(self.mode_box.currentData()),
@@ -1025,14 +1273,17 @@ class MainWindow(QMainWindow):
         )
 
     def _batch_job(self) -> PrintJob | None:
-        batch = self.grid.batch()
-        if not batch and self.grid.selected_id:          # nothing counted → the selected photo ×1
-            batch = [(self.grid.selected_id, 1)]
+        grid = self._active_grid()
+        batch = grid.batch()
+        if not batch and grid.selected_id:          # nothing counted → the selected photo ×1
+            batch = [(grid.selected_id, 1)]
         if not batch:
-            self.toast.show_message("בחרו כמות עותקים בכרטיסי התמונות (+)", "info")
+            self.toast.show_message("סמנו ☆ בתמונות שרוצים להגדיל, ובחרו כמות (+)" if self._view == "enlarge"
+                                    else "בחרו כמות עותקים בכרטיסי התמונות (+)", "info")
             return None
         ids = [i for i, _ in batch]
-        return self._make_job([self.queue.items[i].path for i in ids], [n for _, n in batch], ",".join(ids))
+        return self._make_job([self.queue.items[i].path for i in ids], [n for _, n in batch], ",".join(ids),
+                              view=self._view)
 
     def _print_all(self, action: str = "preview") -> None:
         """"Print": build every page (background) → print preview → print the selected pages.
@@ -1073,13 +1324,17 @@ class MainWindow(QMainWindow):
             return
         sel_owners = preview.selected_owners()
         ids = list(dict.fromkeys(o for o in sel_owners if o))
+        counts = [sel_owners.count(i) for i in ids]
+        enlarge = job.kind == "enlarge"
         pjob = PrintJob(mode=job.mode, printer_name=job.printer_name, images=preview.selected_pages(),
-                        pages_ready=True, magnets=len(sel_owners), tag=",".join(ids),
-                        photo_copies=[sel_owners.count(i) for i in ids], out_dir=job.out_dir,
+                        pages_ready=True, magnets=len(sel_owners), tag="" if enlarge else ",".join(ids),
+                        photo_copies=counts, out_dir=job.out_dir, kind=job.kind,
+                        meta={"counts": dict(zip(ids, counts))} if enlarge else {},
                         job_name=job.job_name, layout_opts=job.layout_opts)
         if self.queue.submit(pjob):
             n = len(preview.selected_indices())
-            self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} מגנטים · {n} דפים", 5000)
+            what = "הגדלות" if enlarge else "מגנטים"
+            self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} {what} · {n} דפים", 5000)
 
     def _save_pages_jpeg(self, pages: list) -> None:
         folder = QFileDialog.getExistingDirectory(self, "בחר תיקייה לשמירת דפי ההדפסה")
@@ -1118,7 +1373,9 @@ class MainWindow(QMainWindow):
         if job is not None:
             # pages actually printed (a preview job may hold a partial selection); copies stay on the
             # cards like in MagnetOti – the card badge shows "הודפס ×n"
-            self._count_sheets(len(job.images) if job.pages_ready else self._sheets_for(magnets))
+            self._count_sheets(len(job.images) if job.pages_ready else self._sheets_for(magnets, "magnets"))
+            if job.kind == "enlarge":
+                self._mark_enlargements_printed(job.meta.get("counts") or {})
         self.settings["print_count_total"] = self.queue.total_printed
         self.queue_panel.increment_print_counter(magnets)
         self.persist_settings("print done")  # counter on disk right away
@@ -1126,6 +1383,14 @@ class MainWindow(QMainWindow):
         if not self.queue.waiting:
             short = f"נשמר לקובץ PDF: {Path(msg.split(': ', 1)[1]).name}" if msg.startswith("נשמר: ") else msg
             self.toast.show_message(short, "success", 2500)
+
+    def _mark_enlargements_printed(self, counts: dict[str, int]) -> None:
+        """Enlargement copies stay on the cards (like the magnets); the badge shows what was printed."""
+        for item_id, n in counts.items():
+            self._enlarge_printed[item_id] = self._enlarge_printed.get(item_id, 0) + int(n)
+            card = self.enlarge_view.grid.cards.get(item_id)
+            if card is not None:
+                card.set_badge(f"הודפס ×{self._enlarge_printed[item_id]}", ThemeColors.ACCENT_MINT)
 
     def _on_failed(self, msg: str) -> None:
         self.statusBar().showMessage(msg, 8000)
@@ -1183,6 +1448,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         QApplication.instance().removeEventFilter(self)
         self.thumbs.stop()
+        self.enlarge_thumbs.stop()
         if self._watcher:
             self._watcher.stop()
         self.queue.shutdown()

@@ -28,6 +28,7 @@ class PhotoCard(QFrame):
         self._copies = 0
         self._pix: QPixmap | None = None
         self.setObjectName("PhotoCard")
+        self.setSizePolicy(card_policy())        # a row with one card must not stretch it to the row height
         self.setProperty("selected", False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(name)
@@ -106,6 +107,13 @@ class PhotoCard(QFrame):
     def is_starred(self) -> bool:
         return self.star.isChecked()
 
+    def set_starred(self, on: bool, emit: bool = False) -> None:
+        if not emit:
+            self.star.blockSignals(True)
+        self.star.setChecked(on)
+        self.star.setText("★" if on else "☆")
+        self.star.blockSignals(False)
+
     def set_selected(self, on: bool) -> None:
         self.setProperty("selected", on)
         self.style().unpolish(self)
@@ -165,7 +173,9 @@ class PhotoGrid(QScrollArea):
     remove_requested = pyqtSignal(str)
     star_toggled = pyqtSignal(str, bool)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, empty_icon: str = "🖼", empty_title: str = "גררו תמונות לכאן",
+                 empty_sub: str = "או לחצו על הכפתור למטה", upload_text: str = "📂  העלאת תמונות",
+                 footer: bool = True):
         super().__init__(parent)
         self.setObjectName("PhotoGrid")
         self.setWidgetResizable(True)
@@ -193,18 +203,19 @@ class PhotoGrid(QScrollArea):
         zone.setFixedSize(420, 260)
         zl = QVBoxLayout(zone)
         zl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon = QLabel("🖼")
+        icon = QLabel(empty_icon)
         icon.setObjectName("DropIcon")
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title = QLabel("גררו תמונות לכאן")
+        title = QLabel(empty_title)
         title.setObjectName("DropTitle")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sub = QLabel("או לחצו על הכפתור למטה")
+        sub = QLabel(empty_sub)
+        sub.setWordWrap(True)
         sub.setObjectName("Dim")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         for w in (icon, title, sub):
             zl.addWidget(w)
-        up = QPushButton("📂  העלאת תמונות")
+        up = QPushButton(upload_text)
         up.setObjectName("UploadBig")
         up.setFixedWidth(420)
         up.clicked.connect(self.upload_clicked)
@@ -216,6 +227,7 @@ class PhotoGrid(QScrollArea):
         el.addWidget(up, 0, Qt.AlignmentFlag.AlignHCenter)
         el.addSpacing(24)
         el.addWidget(foot)
+        foot.setVisible(footer)
 
         self.stack = QWidget()
         sl = QVBoxLayout(self.stack)

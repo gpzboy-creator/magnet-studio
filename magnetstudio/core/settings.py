@@ -39,6 +39,13 @@ DEFAULTS = {
     "event_cost": 0.0,
     "today_date": "",
     "today_sheets": 0,
+    "gamma": 1.0,                # printer colour management (applied to the finished pages)
+    "gamma_remember": False,     # "remember my choice" – otherwise Gamma starts at 1.00
+    "enlarge_size": "10x15",     # enlargements screen (starred photos, printed bigger, no frame)
+    "enlarge_border_px": 0,      # plain white border ("frame thickness"), px at 300 DPI
+    "enlarge_start_copies": 1,   # copies a newly starred photo gets (1 / 0)
+    "enlarge_rows": 0,           # 0 = best fit for the enlargement size on the paper
+    "enlarge_cols": 0,
     "watch_folder": "",
     "output_folder": "",         # "" = Documents/MagnetStudio/output (paths.resolve_output_dir)
     "thermal_printer": "",
