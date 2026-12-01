@@ -120,3 +120,26 @@ def test_driver_media_size(qapp, monkeypatch):
     assert pr.media_size_mm(pr.DRY_RUN_PRINTER, (152, 203)) is None
     page = build_grid_sheets([Image.new("RGB", get_size("7.5x10").size_px)], paper="15x20", paper_mm=(158, 206))[0]
     assert page.size == (mm_to_px(158), mm_to_px(206))
+
+
+def test_streamed_pages_match_the_old_build(tmp_path):
+    """PrintJob.iter_pages (one page in memory at a time) gives exactly the pages and owners of
+    build_pages(render_with_owners()) – copies crossing a page edge, portrait + landscape mixed."""
+    from PIL import Image, ImageChops
+    from magnetstudio.core.print_jobs import PrintJob, PrintMode, build_pages
+    paths = []
+    for i, size in enumerate([(3000, 4000), (4000, 3000), (3000, 4000), (2000, 2000)]):
+        p = tmp_path / f"p{i}.jpg"
+        Image.new("RGB", size, (60 * i, 120, 200 - 40 * i)).save(p)
+        paths.append(str(p))
+    for mode, opts in ((PrintMode.SHEET, {"paper": "15x20", "rows": 2, "cols": 2, "gamma": 1.2}),
+                       (PrintMode.THERMAL, {}), (PrintMode.A4, {})):
+        job = PrintJob(mode=mode, printer_name=None, photo_paths=paths, photo_copies=[3, 0, 2, 1],
+                       magnet_size="7.5x10", tag="a,b,c,d", layout_opts=opts)
+        streamed = list(job.iter_pages())
+        imgs, owners = job.render_with_owners()
+        old = build_pages(imgs, mode, **opts)
+        assert len(streamed) == len(old) == job.page_count(), mode
+        for (page, _), ref in zip(streamed, old, strict=True):
+            assert page.size == ref.size and ImageChops.difference(page, ref).getbbox() is None, mode
+        assert [o for _, ids in streamed for o in ids] == owners

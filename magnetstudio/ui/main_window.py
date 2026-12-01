@@ -14,6 +14,7 @@ the print panel (incl. Gamma, driver Properties) serves both, with rows × cols 
 import datetime
 import logging
 import math
+import time
 import shutil
 from pathlib import Path
 
@@ -89,6 +90,8 @@ class MainWindow(QMainWindow):
         self.enlarge_thumbs = ThumbnailRenderer(self)
         self.enlarge_thumbs.ready.connect(self._on_enlarge_thumb)
         self._enlarge_printed: dict[str, int] = {}
+        self._builder: PageBuilder | None = None      # building print pages (one at a time)
+        self._print_lock_until = 0.0                    # "Print" ignores a second click right after
         self._rethumb_timer = QTimer(self, singleShot=True, interval=350, timeout=self._rerender_thumbs)
         self.setAcceptDrops(True)
         # rows × cols per screen: the magnets and the enlargements share the print panel
@@ -1108,6 +1111,8 @@ class MainWindow(QMainWindow):
                 job_name=f"MagnetStudio – הגדלות ({len(photos)})",
                 layout_opts=self._layout_opts("enlarge"), kind="enlarge",
                 meta={"ids": ids, "frame_size": self.size_box.currentData(),
+                      "counts": dict(zip(ids, copies if isinstance(copies, list) else [copies] * len(ids),
+                                         strict=False)),
                       "framed": [bool(ev.grid.cards[i].has_frame()) if i in ev.grid.cards else False
                                  for i in ids]})
         frame = self.frame_box.currentData()
@@ -1144,8 +1149,24 @@ class MainWindow(QMainWindow):
         """Build every page in the background, then:
         "print" (🖨 הדפס) – send all pages at once · "preview" (בחר דפים…) – the print preview, print the
         chosen pages · "jpeg" – save all pages as JPEG files."""
+        if self._builder is not None or time.monotonic() < self._print_lock_until:
+            # a double click must not print everything twice (it did: the progress dialog only appears
+            # after 300 ms, so the second click got through)
+            log.info("Print ignored: the previous request is still being prepared")
+            return
         job = self._batch_job()
         if job is None:
+            return
+        if action == "print":
+            # straight to the queue: the print worker builds each page and sends it (iter_pages) –
+            # memory stays at about one page however big the event is
+            self._print_lock_until = time.monotonic() + 1.5
+            self._set_print_buttons(False)
+            QTimer.singleShot(1500, lambda: self._set_print_buttons(self._builder is None))
+            if self.queue.submit(job):
+                what = "הגדלות" if job.kind == "enlarge" else "מגנטים"
+                self.statusBar().showMessage(f"נשלח להדפסה: {job.magnet_count()} {what} · "
+                                             f"{job.page_count()} דפים", 5000)
             return
         dlg = QProgressDialog("יוצר דפי הדפסה…", "", 0, max(1, len(job.photo_paths)), self)
         dlg.setWindowTitle("MagnetStudio")
@@ -1157,17 +1178,24 @@ class MainWindow(QMainWindow):
         builder.failed.connect(lambda msg: (dlg.close(), self._on_failed(f"יצירת הדפים נכשלה: {msg}")))
         builder.done.connect(lambda pages, owners: (dlg.close(), self._after_pages(job, pages, owners, action)))
         builder.finished.connect(builder.deleteLater)
+        builder.finished.connect(self._builder_done)
         self._builder = builder
+        self._set_print_buttons(False)
         builder.start()
+
+    def _builder_done(self) -> None:
+        self._builder = None
+        self._set_print_buttons(True)
+
+    def _set_print_buttons(self, on: bool) -> None:
+        for b in (self.print_btn, self.pick_btn, self.jpeg_btn):
+            b.setEnabled(on)
 
     def _after_pages(self, job: PrintJob, pages: list, owners: list, action: str) -> None:
         if not pages:
             return
         if action == "jpeg":
             self._save_pages_jpeg(pages)
-            return
-        if action == "print":
-            self._submit_pages(job, pages, [o for page in owners for o in page], len(pages))
             return
         r, c = self.rows_box.value(), self.cols_box.value()
         w, h = self._sheet_size_mm()
@@ -1221,7 +1249,7 @@ class MainWindow(QMainWindow):
             self.progress.show()
         else:
             self.progress.hide()
-            self.print_btn.setEnabled(True)
+            self._set_print_buttons(self._builder is None)   # still locked while new pages are built
         self._update_printer_chip()
 
     def _on_progress(self, done: int, total: int) -> None:
@@ -1234,7 +1262,7 @@ class MainWindow(QMainWindow):
         if job is not None:
             # pages actually printed (a preview job may hold a partial selection); copies stay on the
             # cards like in MagnetOti – the card badge shows "הודפס ×n"
-            self._count_sheets(len(job.images) if job.pages_ready else self._sheets_for(magnets, "magnets"))
+            self._count_sheets(job.page_count())
             if job.kind == "enlarge":
                 self._mark_enlargements_printed(job.meta.get("counts") or {})
         self.settings["print_count_total"] = self.queue.total_printed
@@ -1334,6 +1362,8 @@ class MainWindow(QMainWindow):
         QApplication.instance().removeEventFilter(self)
         self.thumbs.stop()
         self.enlarge_thumbs.stop()
+        if self._builder is not None:          # a running QThread must not be destroyed with the window
+            self._builder.wait(30000)
         if self._watcher:
             self._watcher.stop()
         self.queue.shutdown()

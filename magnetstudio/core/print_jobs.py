@@ -151,6 +151,62 @@ class PrintJob:
         return render_magnet(path, self.magnet_size, self.frame_path, self.photo_filter,
                              frame_landscape=self.frame_landscape_path, border_px=self.border_px)
 
+    def iter_pages(self, progress=None):
+        """Finished printer pages one at a time → (page, card ids of the magnets on it).
+
+        Streams: each magnet is rendered once, placed on its page, and dropped when the page is full –
+        memory stays at about one page instead of every magnet of the event (100 photos took ~800 MB).
+        Pages are filled in the same order as build_pages(render_images()), so the result is identical.
+        progress(photos done, photos total)."""
+        if self.pages_ready:
+            for page in self.images:
+                yield page, []
+            return
+        from magnetstudio.core.framer import is_template
+        if is_template(self.frame_path) and not self.photo_copies and len(self.photo_paths) > 1:
+            # one strip magnet from all photos – small, the old path is fine
+            for page in build_pages(self.render_images(), self.mode, **self.layout_opts):
+                yield page, []
+            return
+        ids = list(self.meta.get("ids") or (self.tag.split(",") if self.tag else []))
+        buf: list[tuple[Image.Image, str]] = [(img, "") for img in self.images for _ in range(max(1, self.copies))]
+        per = None
+        total = len(self.photo_paths)
+
+        def flush(n):
+            chunk = buf[:n]
+            del buf[:n]
+            for page in build_pages([m for m, _ in chunk], self.mode, **self.layout_opts):
+                yield page, [o for _, o in chunk]
+
+        for i, path in enumerate(self.photo_paths):
+            n = self._copies_for(i)
+            if n:
+                magnet = self._render_one(i, path)
+                buf.extend([(magnet, ids[i] if i < len(ids) else "")] * n)
+                if per is None:
+                    per = max(1, magnets_per_page(self.mode, magnet.size, **self.layout_opts))
+                while len(buf) >= per:
+                    yield from flush(per)
+            if progress:
+                progress(i + 1, total)
+        if buf:
+            per = per or max(1, magnets_per_page(self.mode, buf[0][0].size, **self.layout_opts))
+            while buf:
+                yield from flush(min(per, len(buf)))
+
+    def page_count(self) -> int:
+        """Pages this job will print (for progress; exact for sheets / thermal)."""
+        if self.pages_ready:
+            return len(self.images)
+        from magnetstudio.core.sizes import get_size
+        try:
+            px = get_size(self.magnet_size).size_px
+        except ValueError:
+            px = None
+        per = max(1, magnets_per_page(self.mode, px, **self.layout_opts))
+        return -(-self.magnet_count() // per)
+
     def render_images(self) -> list[Image.Image]:
         if self.pages_ready:
             return list(self.images)

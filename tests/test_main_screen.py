@@ -302,3 +302,22 @@ def test_shutdown_detaches_a_worker_stuck_in_the_driver(qapp):
     assert q.worker in pq._DETACHED and q.worker.parent() is None
     release.set()
     assert _wait(lambda: q.worker not in pq._DETACHED)
+
+
+def test_double_click_on_print_prints_once(qapp, tmp_path):
+    """Regression (1.12): two quick clicks on 'Print' built and sent every page twice."""
+    from magnetstudio.services.print_queue import Stage
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 0})
+    try:
+        items = [win.add_photo(p, "manual", select=False) for p in _photos(tmp_path, 2)]
+        for it in items:
+            win.grid.cards[it.id].set_copies(4, emit=True)
+        win.print_btn.click()
+        assert not win.print_btn.isEnabled(), "locked while the pages are built"
+        win._print_all()                               # a second click that got through anyway
+        assert _wait(lambda: all(i.stage == Stage.PRINTED for i in items) and not win.queue.is_busy)
+        _wait(lambda: False, 1.0)
+        assert [i.copies_printed for i in items] == [4, 4] and win.settings["event_sheets"] == 2
+        assert win.print_btn.isEnabled()
+    finally:
+        win.close()

@@ -10,6 +10,7 @@ here so callers can import everything printing-related from one place.
 """
 from __future__ import annotations
 
+import itertools
 import logging
 import time
 from pathlib import Path
@@ -160,33 +161,38 @@ def orient_like(page: Image.Image, first: Image.Image) -> Image.Image:
     return page.transpose(Image.Transpose.ROTATE_90)
 
 
-def print_pages(pages: list[Image.Image], mode: PrintMode, printer_name: str | None = None,
+def print_pages(pages, mode: PrintMode, printer_name: str | None = None,
                 pdf_path: str | Path | None = None, job_name: str = "MagnetStudio",
-                progress=None, should_cancel=None) -> int:
+                progress=None, should_cancel=None, total: int | None = None) -> int:
     """Render pages to a system printer or to a PDF file. Returns pages printed.
 
+    pages: a list, or an iterator that builds them one at a time (PrintJob.iter_pages – the whole event
+    is never in memory at once); total = expected count for progress when it is an iterator.
     progress(done, total) and should_cancel() are optional callbacks.
     """
-    if not pages:
+    it = iter(pages)
+    first = next(it, None)
+    if first is None:
         raise PrintError("אין מה להדפיס")
+    total = total or (len(pages) if hasattr(pages, "__len__") else 0)
     pdf = Path(pdf_path) if pdf_path else None
     if pdf:
         pdf.parent.mkdir(parents=True, exist_ok=True)
     printer = _make_printer(printer_name, pdf, job_name)
-    printer.setPageLayout(_page_layout_for(pages[0], mode, None if pdf else printer_name))
+    printer.setPageLayout(_page_layout_for(first, mode, None if pdf else printer_name))
 
     painter = QPainter()
     if not painter.begin(printer):
         raise PrintError("לא ניתן להתחיל הדפסה – בדוק שהמדפסת מחוברת ופנויה")
     done = 0
     try:
-        for i, page in enumerate(pages):
+        for i, page in enumerate(itertools.chain([first], it)):
             if should_cancel and should_cancel():
                 printer.abort()
                 break
             if i > 0 and not printer.newPage():
                 raise PrintError("המדפסת דחתה עמוד חדש")
-            qimg = _pil_to_qimage(orient_like(page, pages[0]))
+            qimg = _pil_to_qimage(orient_like(page, first))
             target = QRectF(painter.viewport())
             # keep aspect ratio, center on the page
             scale = min(target.width() / qimg.width(), target.height() / qimg.height())
@@ -195,7 +201,7 @@ def print_pages(pages: list[Image.Image], mode: PrintMode, printer_name: str | N
                                      target.y() + (target.height() - h) / 2, w, h), qimg)
             done += 1
             if progress:
-                progress(done, len(pages))
+                progress(done, max(total, done))
     finally:
         painter.end()  # always release the printer / spool handle
     return done
@@ -252,9 +258,10 @@ class PrintWorker(QThread):
             if not is_printer_available(job.printer_name):
                 raise PrintError(f"המדפסת '{job.printer_name}' לא זמינה")
             self.status.emit("מכין עמודים…")
-            pages = (job.render_images() if job.pages_ready
-                     else build_pages(job.render_images(), job.mode, **job.layout_opts))
-            self.progress.emit(0, len(pages))
+            # pages are built one by one while printing (PrintJob.iter_pages) – not all in memory
+            pages = (page for page, _ in job.iter_pages())
+            total = job.page_count()
+            self.progress.emit(0, total)
 
             pdf = None
             if is_dry_run(job.printer_name):
@@ -265,7 +272,7 @@ class PrintWorker(QThread):
 
             done = print_pages(pages, job.mode, job.printer_name, pdf, job.job_name,
                                progress=lambda d, t: self.progress.emit(d, t),
-                               should_cancel=lambda: self._cancel)
+                               should_cancel=lambda: self._cancel, total=total)
             secs = time.perf_counter() - t0
             if self._cancel:
                 log.warning("Print cancelled %s", self._describe())

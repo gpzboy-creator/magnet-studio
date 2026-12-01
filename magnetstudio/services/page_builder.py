@@ -8,19 +8,19 @@ import logging
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
-from magnetstudio.core.print_jobs import PrintJob, build_pages, magnets_per_page
+from magnetstudio.core.print_jobs import PrintJob
 
 log = logging.getLogger(__name__)
 
 
 def build_job_pages(job: PrintJob, progress=None):
-    """→ (pages, owners per page). Pure function (used by the thread and by tests)."""
-    imgs, owners = job.render_with_owners(progress)
-    if not imgs:
-        return [], []
-    per = magnets_per_page(job.mode, imgs[0].size, **job.layout_opts)
-    pages = build_pages(imgs, job.mode, **job.layout_opts)
-    return pages, [owners[i * per:(i + 1) * per] for i in range(len(pages))]
+    """→ (pages, owners per page). Pure function (used by the thread and by tests). Streams the magnets
+    (PrintJob.iter_pages): only the pages stay in memory, not every magnet."""
+    pages, owners = [], []
+    for page, ids in job.iter_pages(progress):
+        pages.append(page)
+        owners.append(ids)
+    return pages, owners
 
 
 class PageBuilder(QThread):
