@@ -32,6 +32,10 @@
 - **עוד קריסה מאותו סוג:** `QPixmap.fromImage(ImageQt(...))` – Qt יכול להמשיך להצביע על הזיכרון של ה-ImageQt הזמני
   (קרס בתצוגה המקדימה ב-Windows). כל ההמרות עברו ל-`widgets.pil_to_pixmap` / `thumbnails.to_qimage` (העתקה לזיכרון של Qt).
   **כלל:** לא להשתמש ב-ImageQt בקוד. בבדיקת הגופנים אזהרה מודאלית מוחלפת ברישום (לא חוסמת CI).
+- **Mac:** הוספת גופן מערכת (Georgia) נכשלה ב-"Operation not permitted" – `copy2` מעתיק גם דגלים של קובצי מערכת.
+  עכשיו `copyfile` (תוכן בלבד). ב-Windows בדיקת הזיכרון ב-`test_ai_enhancer` השתמשה ב-`resource` (לא קיים שם).
+- **מצב ה-CI אחרי היום:** בלי קריסות ובלי היתקעויות. Mac 47/48, Windows 45/48 (לפני התיקון האחרון). נשאר: ניקוד עברי
+  מאבד 0.2–1% דיו גם ב-Mac וגם ב-Windows (לא רק Windows) · `test_persistence` ב-Windows: "user gets an error toast".
 **אומת:** 48 בדיקות (חדשות: Gamma על פיקסלים ודפים, גדלי הגדלה + שוליים, פקודת Properties, זרימת הגדלות מלאה,
 זכירת Gamma, כפתור Properties). צילומים: `screenshots/21_main_stars_gamma.png`, `22_enlargements.png`, `23_panel_gamma.png`.
 **פתוח:** לבדוק ב-Windows אמיתי ש-printui /e פותח את חלון ה-CP-D80DW ושההגדרות שם נקלטות בהדפסה מ-Qt ·

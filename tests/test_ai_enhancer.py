@@ -48,7 +48,10 @@ def rss_mb() -> float:
         with open("/proc/self/statm") as f:
             return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20
     except OSError:
-        import resource
+        try:
+            import resource            # macOS (not on Windows)
+        except ImportError:
+            return 0.0                 # Windows without psutil: memory not measured
         return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 

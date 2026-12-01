@@ -277,7 +277,7 @@ def add_font_file(src: str | Path) -> str:
                 n += 1
             dst = fonts_dir / f"{src.stem}-{n}{src.suffix}"
     if not dst.exists():
-        shutil.copy2(src, dst)
+        shutil.copyfile(src, dst)   # content only – copy2 copies macOS system-file flags → EPERM
     refresh_fonts()
     return names[0]
 

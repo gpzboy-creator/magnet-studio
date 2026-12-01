@@ -180,6 +180,8 @@ def _run() -> int:
         finally:
             designer_mod.QMessageBox.warning = real_warning
         check(not warnings_shown, f"no error adding {Path(donor).name} {warnings_shown}")
+        if not fam:
+            raise RuntimeError(f"adding {donor} failed: {warnings_shown}")
         ms = (time.perf_counter() - t0) * 1000
         check(fam in fonts.custom_font_families() and (tmp / Path(donor).name).exists(),
               f"'{fam}' copied into the user fonts dir and listed as custom ({ms:.0f} ms)")
