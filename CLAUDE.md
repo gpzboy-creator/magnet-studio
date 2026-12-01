@@ -150,7 +150,8 @@ pytest tests/test_print_queue.py -q                     # קובץ בודד
 python packaging/build.py                               # → dist/MagnetStudio/ (PyInstaller)
 ```
 משתני סביבה: `MAGNETSTUDIO_HOME` (כל נתוני המשתמש בתיקייה אחת) · `MAGNETSTUDIO_SETTINGS` ·
-`MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך).
+`MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך) ·
+`MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` (רק "שמירה ל-PDF"; הבדיקות תמיד – מדפסת ברירת מחדל ב-CI נתקעת על דיאלוג).
 
 ## סטטוס ומה הלאה (עודכן 1.12.2026, ערב)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),

@@ -4,6 +4,7 @@
 - Each test gets its own settings file, log folder and user-data folder, so a test can never
   touch the real settings / templates / log of the person running it.
 - The OS keychain is replaced by an in-memory one, so no test reads or writes a real API key.
+- System printers are hidden (MAGNETSTUDIO_NO_SYSTEM_PRINTERS): every print goes to the PDF test target.
 """
 import os
 
@@ -18,6 +19,8 @@ def isolated_user_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("MAGNETSTUDIO_HOME", str(home))
     monkeypatch.setenv("MAGNETSTUDIO_SETTINGS", str(home / "config" / "settings.json"))
     monkeypatch.setenv("MAGNETSTUDIO_LOG_DIR", str(home / "logs"))
+    # never print to a real printer: on a CI machine the default one ("Microsoft Print to PDF") blocks on a dialog
+    monkeypatch.setenv("MAGNETSTUDIO_NO_SYSTEM_PRINTERS", "1")
     yield home
 
 

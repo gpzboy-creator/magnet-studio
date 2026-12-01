@@ -37,7 +37,12 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------- printers
 
 def get_available_printers(include_dry_run: bool = True) -> list[str]:
-    """System printer names (default printer first), plus the dry-run target."""
+    """System printer names (default printer first), plus the dry-run target.
+    MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1 hides the system printers (tests, demos): a CI machine's default
+    "Microsoft Print to PDF" opens a Save dialog and blocks the print forever."""
+    import os
+    if os.environ.get("MAGNETSTUDIO_NO_SYSTEM_PRINTERS") == "1":
+        return [DRY_RUN_PRINTER] if include_dry_run else []
     names = list(QPrinterInfo.availablePrinterNames())
     default = QPrinterInfo.defaultPrinterName()
     if default in names:
