@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: read       # the release gate reads this run's job results
 
 concurrency:
   group: build-${{ github.ref }}
@@ -79,11 +80,27 @@ jobs:
       - name: Tests (a stuck test fails after 4 min with a traceback)
         run: python -m pytest -v --timeout=240 -o faulthandler_timeout=230
 
+  windows-tests-passed:
+    # The release gate: only the Windows tests count. needs.test.result can't be used – a macOS leg that
+    # never got a runner ends "cancelled", and that blocked the release although Windows passed (1.12).
+    needs: test
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Windows tests result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          c=$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" \
+                --jq '.jobs[] | select(.name == "test (windows-latest)") | .conclusion')
+          echo "test (windows-latest): ${c:-missing}"
+          [ "$c" = "success" ]
+
   release:
     # Publishes whatever built – but only after the Windows tests passed. A platform whose build failed
     # (e.g. GitHub had no free Mac runner) keeps its previous download – the release is updated, never wiped.
-    needs: [build, test]
-    if: ${{ always() && needs.test.result == 'success' }}
+    needs: [build, windows-tests-passed]
+    if: ${{ always() && needs.windows-tests-passed.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
