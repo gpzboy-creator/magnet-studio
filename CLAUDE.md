@@ -78,6 +78,7 @@ magnetstudio/
     theme.py            ערכות בהירה/כהה (set_mode: auto/light/dark), ThemeColors, QSS, RTL גלובלי
     widgets.py          ltr(), make_thumb()
     components/photo_grid.py   PhotoGrid + PhotoCard (מגנט מוגמר, ☆, תג, − n +)
+    components/enlarge_view.py EnlargeView – מסך "הגדלות" (תמונות בכוכב: גודל, עובי מסגרת, התחל מ1/0, איפוס)
     components/queue_panel.py  QueuePanel (התור החי, "⚡ תור חי") + QueueCardWidget + ReprintGuard
     print_preview.py    תצוגה מקדימה להדפסה: בחירת דפים, טווח, זום, סיכום, הדפסה / JPEG
     designer.py, frame_generator_dialog.py, settings_dialog.py, toast.py
@@ -96,6 +97,10 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
   תג בכרטיסייה: QUEUED אחרי הדפסה קודמת מוצג "בהדפסה" (SPOOLING).
 - כל חישובי הגודל דרך `core/sizes.py` – לא לכתוב מספרי פיקסלים בקוד.
 - כל העיבוד ב-300 DPI; שמירה עם `dpi=(300, 300)`.
+- **Gamma** (ניהול צבע) חל על הדפים הגמורים ב-`build_pages` (`layout_opts["gamma"]`) – אותם דפים למדפסת, לתצוגה
+  המקדימה ול-JPEG. לא על התמונות הממוזערות. "זכור את הבחירה שלי" כבוי → מתחיל מ-1.00.
+- **הגדלות:** `PrintJob(kind="enlarge")` – בלי tag (לא נוגע בכרטיסי המגנטים בתור), מזהים ב-`meta["ids"]`,
+  לא נספר במונה המגנטים (רק בדפים/עלות). גדלים: `sizes.ENLARGE_SIZES` (+ `PHOTO_SIZES` 10x15, 13x18).
 - סדר עיבוד: טעינה → חיתוך לגודל הדפסה → שיפור (enhancer) → מסגרת/תבנית.
 - תבנית – שכבות: רקע → שכבות z<0 → חלונות תמונה (שקופים) → שכבות z≥0 → קרדיט צלם
   (תמיד עליון; מסובב ב-transpose מדויק, בלי resampling).
@@ -147,12 +152,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 משתני סביבה: `MAGNETSTUDIO_HOME` (כל נתוני המשתמש בתיקייה אחת) · `MAGNETSTUDIO_SETTINGS` ·
 `MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך).
 
-## סטטוס ומה הלאה (עודכן 1.12.2026)
+## סטטוס ומה הלאה (עודכן 1.12.2026, ערב)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-26 בדיקות עוברות (Linux). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+47 בדיקות עוברות (Linux). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -171,9 +176,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 **1.12:** השחרור "latest" תוקן (נשאר בלי קובץ Windows אחרי שגיאת 500); ההעלאה ב-CI עם ניסיונות חוזרים.
 **⚠️ הריפו ציבורי** (כולל טלפון בקרדיט) – שחר צריך להפוך לפרטי ב-Settings › Danger Zone.
 
+**מ-MagnetOti (1.12):** מסך "★ הגדלות" (תמונות בכוכב, 7.5x10/10x15/13x18/15x20, עובי מסגרת, התחל מ1/0, איפוס, גרירה) ·
+Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מדפסת" (Windows: printui /e). 47 בדיקות עוברות.
+
 **הבא בתור (הצעות):**
-0. שחר: לבדוק את המסך והתצוגה המקדימה, ולהדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות). אחר כך מ-MagnetOti:
-   מסך "הגדלות" (תמונות בכוכב בגודל אחר) · Gamma · כפתור Properties של הדרייבר.
+0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
+   10x15 (2 בדף). לבדוק ש-Gamma באמת מתקן את ההדפסה מול MagnetOti (אותו ערך → אותה תוצאה?).
 1. **ניקוד עברי נחתך ב-Windows** (נמצא ב-CI: 0.2–1% דיו + יישור לימין) – לבדוק libraqm/python-bidi ב-Windows ולתקן.
    + לתקן את `test_fonts` (גופן "תורם" לפי מערכת הפעלה; לא לפתוח דיאלוג) ואת סף הזמן ב-`test_ai_enhancer`.
 2. לפתוח את התצוגה החיה ב-Codespaces בפעם הראשונה ולוודא שעולה (setup.sh לא נבדק ב-Codespaces אמיתי; הקלדה בעברית ב-noVNC).
