@@ -19,8 +19,13 @@ log = logging.getLogger(__name__)
 
 
 def to_qimage(img) -> QImage:
-    """PIL → QImage that owns its pixels. Not QImage(ImageQt(img)).copy(): the temporary ImageQt (and the
-    buffer it holds) is freed before .copy() runs – with two renderer threads that crashed on Windows."""
+    """PIL → QImage that owns its pixels (RGB, or RGBA when the image has transparency).
+    Never QImage(ImageQt(img)) / QPixmap.fromImage(ImageQt(img)): Qt may keep pointing at the temporary
+    ImageQt's buffer after it is freed – an access violation on Windows (seen in CI)."""
+    if img.mode in ("RGBA", "LA", "PA") or (img.mode == "P" and "transparency" in img.info):
+        rgba = img.convert("RGBA")
+        data = rgba.tobytes("raw", "RGBA")
+        return QImage(data, rgba.width, rgba.height, 4 * rgba.width, QImage.Format.Format_RGBA8888).copy()
     rgb = img.convert("RGB")
     data = rgb.tobytes("raw", "RGB")
     return QImage(data, rgb.width, rgb.height, 3 * rgb.width, QImage.Format.Format_RGB888).copy()

@@ -171,7 +171,15 @@ def _run() -> int:
         panel = d.props
         before = panel.font_picker.count()
         t0 = time.perf_counter()
-        fam = panel._add_font_from_disk(donor)
+        import magnetstudio.ui.designer as designer_mod
+        warnings_shown = []
+        real_warning = designer_mod.QMessageBox.warning
+        designer_mod.QMessageBox.warning = staticmethod(lambda *a, **k: warnings_shown.append(a[-1]))
+        try:                                   # a modal warning would block CI forever
+            fam = panel._add_font_from_disk(donor)
+        finally:
+            designer_mod.QMessageBox.warning = real_warning
+        check(not warnings_shown, f"no error adding {Path(donor).name} {warnings_shown}")
         ms = (time.perf_counter() - t0) * 1000
         check(fam in fonts.custom_font_families() and (tmp / Path(donor).name).exists(),
               f"'{fam}' copied into the user fonts dir and listed as custom ({ms:.0f} ms)")

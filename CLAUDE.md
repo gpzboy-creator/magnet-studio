@@ -108,6 +108,8 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
   גרפיקה מ-`_generated/` תמיד מועתקת ל-`<שם>_assets/` בשמירה.
 - טקסט הקרדיט: הגדרה `photographer_credit` (ברירת מחדל: "שחר לוי גונן | 0525860073").
 - שוליים בטוחים (≥3 מ"מ) נשמרים גם בתחתית הסרגל; צבע תאריך ושמות בניגודיות ≥ 4.5:1.
+- **PIL → Qt רק דרך `widgets.pil_to_pixmap` / `thumbnails.to_qimage`.** לא `ImageQt` – Qt עלול להצביע על זיכרון
+  ששוחרר (קריסת access violation ב-Windows).
 - טקסט: גודל בפיקסלים של הקנבס. העורך מציג טקסט ברינדור Pillow עצמו – WYSIWYG.
 - עברית: libraqm אם קיים ב-Pillow, אחרת python-bidi.
 - כל גישה לגופנים דרך `core/fonts.py` (`get_font`, `resolve_font_path`) – לא `ImageFont.truetype` ישירות.

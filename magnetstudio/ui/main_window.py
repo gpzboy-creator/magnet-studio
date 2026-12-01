@@ -17,7 +17,6 @@ import math
 import shutil
 from pathlib import Path
 
-from PIL.ImageQt import ImageQt
 from PyQt6.QtCore import QEvent, QObject, QProcess, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QPixmap
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QProgressDialog, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
@@ -46,7 +45,7 @@ from magnetstudio.ui.print_preview import PrintPreviewDialog
 from magnetstudio.ui.settings_dialog import SettingsDialog
 from magnetstudio.ui.theme import ThemeColors
 from magnetstudio.ui.toast import Toast
-from magnetstudio.ui.widgets import ltr
+from magnetstudio.ui.widgets import ltr, pil_to_pixmap
 
 log = logging.getLogger(__name__)
 
@@ -821,7 +820,7 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(dlg)
         lbl = QLabel()
         screen = self.screen().availableGeometry()
-        pix = QPixmap.fromImage(ImageQt(img)).scaled(int(screen.width() * 0.6), int(screen.height() * 0.8),
+        pix = pil_to_pixmap(img).scaled(int(screen.width() * 0.6), int(screen.height() * 0.8),
                                                      Qt.AspectRatioMode.KeepAspectRatio,
                                                      Qt.TransformationMode.SmoothTransformation)
         lbl.setPixmap(pix)

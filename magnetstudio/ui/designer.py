@@ -9,7 +9,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from PIL import Image
-from PIL.ImageQt import ImageQt
 from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (QAction, QBrush, QColor, QKeySequence, QPainter, QPen, QPixmap,
                          QShortcut)
@@ -30,12 +29,13 @@ from magnetstudio.core.templates import (LANDSCAPE, PORTRAIT, SLOT_PRESETS, Canv
                             render_graphic_layer, render_overlay_frame, render_text_layer,
                             save_frame, slot_preset_layout)
 from magnetstudio.core.sizes import MAGNET_SIZES
+from magnetstudio.ui.widgets import pil_to_pixmap as _safe_pixmap
 
 PHOTO_PLANE_Z = -0.5   # slots sit between z<0 layers (behind photo) and z>=0 layers
 
 
 def pil_to_pixmap(img: Image.Image) -> QPixmap:
-    return QPixmap.fromImage(ImageQt(img.convert("RGBA")))
+    return _safe_pixmap(img.convert("RGBA"))
 
 
 def qcolor(hex_rgba: str) -> QColor:

@@ -3,13 +3,12 @@ a range, zoom, a summary – then print the selected pages or save them as JPEG 
 from __future__ import annotations
 
 from PIL import Image
-from PIL.ImageQt import ImageQt
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                              QRadioButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
-from magnetstudio.ui.widgets import ltr
+from magnetstudio.ui.widgets import ltr, pil_to_pixmap
 
 
 class PageTile(QFrame):
@@ -170,7 +169,7 @@ class PrintPreviewDialog(QDialog):
         for i, page in enumerate(pages):
             small = page.copy()
             small.thumbnail((900, 900), Image.Resampling.LANCZOS)
-            tile = PageTile(i, len(pages), QPixmap.fromImage(ImageQt(small.convert("RGB"))))
+            tile = PageTile(i, len(pages), pil_to_pixmap(small))
             tile.toggled.connect(self._toggle)
             self.tiles.append(tile)
         self.scroll.setWidget(inner)

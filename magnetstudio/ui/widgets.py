@@ -5,9 +5,14 @@
 from __future__ import annotations
 
 from PIL import Image, ImageOps
-from PIL.ImageQt import ImageQt
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+
+
+def pil_to_pixmap(img: Image.Image) -> QPixmap:
+    """PIL → QPixmap, safely (the pixels are copied into Qt-owned memory first – see thumbnails.to_qimage)."""
+    from magnetstudio.services.thumbnails import to_qimage
+    return QPixmap.fromImage(to_qimage(img))
 
 
 def ltr(s: str) -> str:
@@ -23,7 +28,7 @@ def make_thumb(path: str, size: int = 72, radius: int = 4) -> QPixmap:
             im.draft("RGB", (size * 2, size * 2))
             im = ImageOps.exif_transpose(im).convert("RGB")
             im = ImageOps.fit(im, (size * 2, size * 2), Image.Resampling.BILINEAR)
-        src = QPixmap.fromImage(ImageQt(im))
+        src = pil_to_pixmap(im)
     except Exception:
         src = QPixmap(size * 2, size * 2)
         src.fill(QColor("#2F333B"))

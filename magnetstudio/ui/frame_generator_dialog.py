@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from PIL import Image
-from PIL.ImageQt import ImageQt
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
@@ -14,6 +13,7 @@ from magnetstudio.generator import (DEFAULT_ART_MODEL, DEFAULT_CREDIT, DEFAULT_T
 from magnetstudio.services.generator_worker import FrameGeneratorWorker
 from magnetstudio.core.sizes import MAGNET_SIZES
 from magnetstudio.core.templates import LANDSCAPE, PORTRAIT, Template, TemplatePair, compose_magnet
+from magnetstudio.ui.widgets import pil_to_pixmap
 
 EXAMPLES = [
     "חתונה של נועה ואורי 13.8.2026, זית עדין עם לב אדום",
@@ -183,7 +183,7 @@ class FrameGeneratorDialog(QDialog):
         if self.credit.text().strip():
             self.settings["photographer_credit"] = self.credit.text().strip()
         img = self._preview_image(frame)
-        pix = QPixmap.fromImage(ImageQt(img.convert("RGBA")))
+        pix = pil_to_pixmap(img.convert("RGBA"))
         self.preview.setPixmap(pix.scaled(self.preview.size(), Qt.AspectRatioMode.KeepAspectRatio,
                                           Qt.TransformationMode.SmoothTransformation))
         engine = {"ai": "Gemini", "offline": "מחולל אופליין"}.get(res.engine if res else "", "")
