@@ -234,3 +234,71 @@ def test_theme_modes(qapp):
         assert theme.set_mode("auto", qapp) in ("light", "dark")
     finally:
         theme.set_mode("dark")
+
+
+def test_hot_folder_never_reprints_a_full_sheet(qapp, tmp_path):
+    """Regression (1.12): copies stay on cards after printing, and every new Hot Folder photo re-sent the
+    photos of the previous sheet. Also: the sheet size is the magnets' even on the enlargements screen."""
+    from magnetstudio.services.print_queue import Stage
+    win = _window({"output_folder": str(tmp_path / "out")})
+    try:
+        win.fill_sheet.setChecked(True)
+        ph = _photos(tmp_path, 9)
+        first = []
+        for p in ph[:4]:
+            win._on_new_photo(p)
+            first.append(win.queue.find_by_path(p))
+        assert _wait(lambda: all(i.stage == Stage.PRINTED for i in first))
+        win._set_view("enlarge")                           # 10x15 enlargements: 2 per sheet on screen
+        for p in ph[4:7]:
+            win._on_new_photo(p)
+        _wait(lambda: not win.queue.is_busy, 1500)
+        assert [i.copies_printed for i in first] == [1, 1, 1, 1], "first sheet printed again"
+        assert win.settings["event_sheets"] == 1, "3 new photos < a 2×2 sheet → nothing printed yet"
+        win._on_new_photo(ph[7])
+        second = [win.queue.find_by_path(p) for p in ph[4:8]]
+        assert _wait(lambda: all(i.stage == Stage.PRINTED for i in second))
+        assert win.settings["event_sheets"] == 2 and [i.copies_printed for i in first + second] == [1] * 8
+    finally:
+        win.close()
+
+
+def test_closing_while_printing_asks_first(qapp, monkeypatch):
+    from magnetstudio.core.print_jobs import PrintJob, PrintMode
+    win = _window()
+    try:
+        assert not win.queue.printing_to_printer
+        win.queue.active_job = PrintJob(mode=PrintMode.SHEET, printer_name="MITSUBISHI CPD80D", images=[])
+        assert win.queue.printing_to_printer
+        answers = [False, True]
+        monkeypatch.setattr(win, "_confirm_close_while_printing", lambda: answers.pop(0))
+        stopped = []
+        monkeypatch.setattr(win.queue, "shutdown", lambda *a: stopped.append(1))
+        win.close()
+        assert not stopped, "'cancel' / 'wait' keeps the window and the print running"
+        win.close()
+        assert stopped == [1], "'close now' stops the queue"
+    finally:
+        win.queue.active_job = None
+        win.close()
+
+
+def test_shutdown_detaches_a_worker_stuck_in_the_driver(qapp):
+    import threading
+    from PyQt6.QtCore import QThread
+    from magnetstudio.services import print_queue as pq
+    release = threading.Event()
+
+    class Stuck(QThread):
+        def run(self):
+            release.wait(5)
+
+        def cancel(self):
+            pass
+    q = pq.PrintQueueController(lambda *a: None)
+    q.worker = Stuck(q)
+    q.worker.start()
+    q.shutdown(timeout_ms=50)
+    assert q.worker in pq._DETACHED and q.worker.parent() is None
+    release.set()
+    assert _wait(lambda: q.worker not in pq._DETACHED)

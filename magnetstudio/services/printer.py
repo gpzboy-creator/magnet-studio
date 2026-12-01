@@ -151,6 +151,15 @@ def _make_printer(printer_name: str | None, pdf_path: Path | None, job_name: str
     return printer
 
 
+def orient_like(page: Image.Image, first: Image.Image) -> Image.Image:
+    """The media is set up once, from the first page. A page with the other orientation (thermal mode:
+    a landscape magnet after a portrait one) is turned 90° to fit it – otherwise it is shrunk into the
+    portrait page with white bands."""
+    if page.width == page.height or (page.width > page.height) == (first.width > first.height):
+        return page
+    return page.transpose(Image.Transpose.ROTATE_90)
+
+
 def print_pages(pages: list[Image.Image], mode: PrintMode, printer_name: str | None = None,
                 pdf_path: str | Path | None = None, job_name: str = "MagnetStudio",
                 progress=None, should_cancel=None) -> int:
@@ -177,7 +186,7 @@ def print_pages(pages: list[Image.Image], mode: PrintMode, printer_name: str | N
                 break
             if i > 0 and not printer.newPage():
                 raise PrintError("המדפסת דחתה עמוד חדש")
-            qimg = _pil_to_qimage(page)
+            qimg = _pil_to_qimage(orient_like(page, pages[0]))
             target = QRectF(painter.viewport())
             # keep aspect ratio, center on the page
             scale = min(target.width() / qimg.width(), target.height() / qimg.height())
@@ -192,11 +201,21 @@ def print_pages(pages: list[Image.Image], mode: PrintMode, printer_name: str | N
     return done
 
 
+def _unique_pdf(folder: Path, mode: PrintMode) -> Path:
+    """dryrun_<mode>_<time>.pdf – with _2, _3… when several jobs finish in the same second (they overwrote
+    each other)."""
+    stem = f"dryrun_{mode.value}_{time.strftime('%Y%m%d_%H%M%S')}"
+    pdf, n = folder / f"{stem}.pdf", 2
+    while pdf.exists():
+        pdf, n = folder / f"{stem}_{n}.pdf", n + 1
+    return pdf
+
+
 def dry_run(images: list[Image.Image], mode: PrintMode, out_dir: str | Path | None = None,
             **layout_opts) -> Path:
     """Print to a PDF file instead of a printer (dev / no printer connected)."""
     pages = build_pages(images, mode, **layout_opts)
-    pdf = Path(out_dir or paths.default_output_dir()) / f"dryrun_{mode.value}_{time.strftime('%Y%m%d_%H%M%S')}.pdf"
+    pdf = _unique_pdf(Path(out_dir or paths.default_output_dir()), mode)
     print_pages(pages, mode, pdf_path=pdf, job_name=f"MagnetStudio dry run ({mode.value})")
     return pdf
 
@@ -239,7 +258,7 @@ class PrintWorker(QThread):
 
             pdf = None
             if is_dry_run(job.printer_name):
-                pdf = Path(job.out_dir or paths.default_output_dir()) / f"dryrun_{job.mode.value}_{time.strftime('%Y%m%d_%H%M%S')}.pdf"
+                pdf = _unique_pdf(Path(job.out_dir or paths.default_output_dir()), job.mode)
                 self.status.emit("שומר ל-PDF…")
             else:
                 self.status.emit(f"שולח ל-{job.printer_name}…")

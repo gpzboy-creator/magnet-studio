@@ -18,10 +18,9 @@ import shutil
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QObject, QProcess, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QPixmap
-from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QProgressDialog, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
-                             QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSlider,
-                             QSpinBox, QSplitter, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget,
+from PyQt6.QtGui import QAction
+from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QProgressDialog, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSlider,
+                             QSplitter, QStackedWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget,
                              QMainWindow)
 
 from magnetstudio import __version__, paths
@@ -39,6 +38,8 @@ from magnetstudio.services.printer import (DRY_RUN_PRINTER, PrintJob, PrintMode,
 from magnetstudio.services.thumbnails import ThumbnailRenderer, ThumbParams
 from magnetstudio.ui.components.enlarge_view import EnlargeView
 from magnetstudio.ui.components.photo_grid import PhotoGrid
+from magnetstudio.ui.components.print_panel import CONTROLS as PRINT_PANEL_CONTROLS
+from magnetstudio.ui.components.print_panel import PrintPanel
 from magnetstudio.ui.components.queue_panel import QueueItemStatus, QueuePanel
 from magnetstudio.ui.designer import TemplateDesigner
 from magnetstudio.ui.print_preview import PrintPreviewDialog
@@ -67,28 +68,6 @@ def frame_files() -> list[Path]:
 class _WatcherBridge(QObject):
     """watchdog calls back on its own thread; this hops the event to the GUI thread."""
     new_photo = pyqtSignal(str)
-
-
-def _section(title: str) -> QLabel:
-    lbl = QLabel(title)
-    lbl.setObjectName("PanelTitle")
-    return lbl
-
-
-def _dim(text: str) -> QLabel:
-    lbl = QLabel(text)
-    lbl.setObjectName("Dim")
-    return lbl
-
-
-def _field(label: str, widget: QWidget) -> QVBoxLayout:
-    box = QVBoxLayout()
-    box.setSpacing(4)
-    lbl = QLabel(label)
-    lbl.setObjectName("Dim")
-    box.addWidget(lbl)
-    box.addWidget(widget)
-    return box
 
 
 class MainWindow(QMainWindow):
@@ -341,192 +320,28 @@ class MainWindow(QMainWindow):
         return btn
 
     def _build_print_panel(self) -> QWidget:
-        s = self.settings
-        self.mode_box = QComboBox()
-        self.mode_box.addItem("דף מגנטים (שורות × עמודות)", PrintMode.SHEET.value)
-        self.mode_box.addItem("מדפסת טרמית – מגנט לדף", PrintMode.THERMAL.value)
-        self.mode_box.addItem("A4 – כמה שנכנס", PrintMode.A4.value)
-        self.mode_box.setCurrentIndex(max(0, self.mode_box.findData(s["print_mode"])))
-        self.mode_box.currentIndexChanged.connect(self._on_mode_changed)
-
-        self.printer_box = QComboBox()
-        self.printer_box.currentIndexChanged.connect(self._update_printer_chip)
-        self.printer_box.currentIndexChanged.connect(lambda *_: self._update_media())
-        refresh_btn = QPushButton("🖨  רענן מדפסות")
-        refresh_btn.setProperty("tonal", True)
-        refresh_btn.setToolTip("חיפוש מחדש של המדפסות המחוברות")
-        refresh_btn.clicked.connect(self._refresh_printers)
-        self.props_btn = QPushButton("⚙  מאפייני מדפסת")
-        self.props_btn.setProperty("tonal", True)
-        self.props_btn.setToolTip("הגדרות הדרייבר של המדפסת (Properties): איכות, גימור, נייר. "
-                                  "מה שנקבע שם חל על כל ההדפסות הבאות")
-        self.props_btn.clicked.connect(self._open_printer_properties)
+        """The print panel (ui/components/print_panel.py); the window keeps the logic."""
+        panel = PrintPanel(self.settings, self._layouts["magnets"])
+        self._adopt_print_panel(panel)
+        panel.mode_changed.connect(self._on_mode_changed)
+        panel.printer_changed.connect(self._update_printer_chip)
+        panel.printer_changed.connect(self._update_media)
+        panel.refresh_clicked.connect(self._refresh_printers)
+        panel.properties_clicked.connect(self._open_printer_properties)
+        panel.paper_changed.connect(self._on_paper_changed)
+        panel.grid_changed.connect(self._on_grid_spin)
+        panel.auto_print_toggled.connect(self._toggle_auto_print)
+        panel.print_requested.connect(lambda action: self._print_all(action=action))
         self._props_proc: QProcess | None = None
-
-        self.paper_box = QComboBox()
-        for key, paper in PAPER_SIZES.items():
-            self.paper_box.addItem(f"{paper.label} ס\"מ" if key != "A4" else "A4", key)
-        self.paper_box.setCurrentIndex(max(0, self.paper_box.findData(s.get("paper", "15x20"))))
-        self.paper_box.currentIndexChanged.connect(self._on_paper_changed)
-
-        self.rows_box, self.cols_box = QSpinBox(), QSpinBox()
-        for box, value in zip((self.rows_box, self.cols_box), self._layouts["magnets"]):
-            box.setRange(1, 6)
-            box.setValue(value)
-            box.valueChanged.connect(self._on_grid_spin)
-
-        self.marks_check = QCheckBox("סימוני חיתוך")
-        self.marks_check.setChecked(bool(s.get("crop_marks")))
-        self.mark_width_box = QComboBox()
-        for key, label in (("thin", "דק"), ("medium", "בינוני"), ("thick", "עבה")):
-            self.mark_width_box.addItem(label, key)
-        self.mark_width_box.setCurrentIndex(max(0, self.mark_width_box.findData(s.get("mark_width", "medium"))))
-
-        self.margin_boxes = []
-        margins = list(s.get("sheet_margins_mm") or [1.5] * 4)
-        for v in margins[:4]:
-            box = QDoubleSpinBox()
-            box.setRange(0, 30)
-            box.setDecimals(1)
-            box.setSingleStep(0.5)
-            box.setSuffix(" מ\"מ")
-            box.setValue(float(v))
-            self.margin_boxes.append(box)
-
-        self.copies_box = QSpinBox()
-        self.copies_box.setRange(1, 99)
-        self.copies_box.setSuffix(" עותקים")
-        self.copies_box.setToolTip("כמות לתמונה חדשה מ-Hot Folder, ולהדפסה מהתור החי (רווח)")
-
-        self.auto_print = QCheckBox("הדפסה אוטומטית מ-Hot Folder")
-        self.auto_print.toggled.connect(self._toggle_auto_print)
-        self.fill_sheet = QCheckBox("לחכות לדף מלא לפני הדפסה")
-        self.fill_sheet.setChecked(bool(s.get("hot_fill_sheet", True)))
-        self.fill_sheet.setToolTip("במצב דף מגנטים: תמונות מ-Hot Folder מצטברות עד שהדף מתמלא (לא מבזבז נייר)")
-
-        # colour management (MagnetOti): Gamma on the finished pages + "remember my choice"
-        self.gamma_slider = QSlider(Qt.Orientation.Horizontal)
-        self.gamma_slider.setRange(50, 200)
-        self.gamma_slider.setPageStep(10)
-        self.gamma_slider.setValue(round(float(s.get("gamma") or 1.0) * 100) if s.get("gamma_remember") else 100)
-        self.gamma_slider.setToolTip("Gamma להדפסה: מעל 1.00 מבהיר את הגוונים האמצעיים, מתחת ל-1.00 מכהה.\n"
-                                     "חל על הדפים שנשלחים למדפסת, בתצוגה המקדימה ובהורדת JPEG")
-        self.gamma_val = QLabel()
-        self.gamma_val.setMinimumWidth(36)
-        self.gamma_val.setToolTip("לחיצה כפולה מחזירה ל-1.00")
-        self.gamma_val.mouseDoubleClickEvent = lambda _e: self.gamma_slider.setValue(100)
-        self.gamma_slider.valueChanged.connect(self._on_gamma)
-        self.gamma_remember = QCheckBox("זכור את הבחירה שלי")
-        self.gamma_remember.setChecked(bool(s.get("gamma_remember")))
-        self.gamma_remember.setToolTip("כבוי: Gamma חוזר ל-1.00 בכל הפעלה של התוכנה")
-        self._on_gamma(self.gamma_slider.value())
-
-        self.summary_lbl = QLabel()
-        self.summary_lbl.setObjectName("SummaryBox")
-        self.summary_lbl.setWordWrap(True)
-        self.summary_lbl.setTextFormat(Qt.TextFormat.RichText)
         self._media_mm = None
-        self.jpeg_btn = QPushButton("⬇  JPEG")
-        self.jpeg_btn.setToolTip("שמירת דפי ההדפסה כקובצי JPEG לתיקייה")
-        self.jpeg_btn.clicked.connect(lambda: self._print_all(action="jpeg"))
-        self.print_btn = QPushButton("🖨  הדפס")
-        self.print_btn.setProperty("class", "primary")
-        self.print_btn.setProperty("big", True)
-        self.print_btn.setToolTip("מדפיס את כל הדפים מיד")
-        self.print_btn.clicked.connect(lambda: self._print_all(action="print"))
-        self.pick_btn = QPushButton("☑  בחר דפים…")
-        self.pick_btn.setToolTip("תצוגה מקדימה: בוחרים אילו דפים להדפיס (או לשמור כ-JPEG)")
-        self.pick_btn.clicked.connect(lambda: self._print_all(action="preview"))
-
-        for cb in (self.mode_box, self.printer_box, self.paper_box, self.mark_width_box):
-            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            cb.setMinimumContentsLength(6)
-        for sp in (self.rows_box, self.cols_box, self.copies_box, *self.margin_boxes):
-            sp.setMinimumWidth(60)
-
-        body = QWidget()
-        body.setObjectName("PanelBody")
-        pl = QVBoxLayout(body)
-        pl.setContentsMargins(16, 16, 16, 16)
-        pl.setSpacing(8)
-        head = QLabel("🖨  הגדרות הדפסה")
-        head.setObjectName("PanelHeading")
-        pl.addWidget(head)
-        self.count_lbl = QLabel()
-        self.count_lbl.setObjectName("Dim")
-        pl.addWidget(self.count_lbl)
-        pl.addLayout(_field("מצב הדפסה", self.mode_box))
-        pl.addLayout(_field("מדפסת", self.printer_box))
-        prow = QHBoxLayout()
-        prow.setSpacing(6)
-        prow.addWidget(refresh_btn)
-        prow.addWidget(self.props_btn)
-        pl.addLayout(prow)
-        self.sheet_box = QWidget()
-        sl = QVBoxLayout(self.sheet_box)
-        sl.setContentsMargins(0, 0, 0, 0)
-        sl.setSpacing(8)
-        sl.addLayout(_field("גודל נייר", self.paper_box))
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.addWidget(_dim("שורות"), 0, 0)
-        grid.addWidget(_dim("עמודות"), 0, 1)
-        grid.addWidget(self.rows_box, 1, 0)
-        grid.addWidget(self.cols_box, 1, 1)
-        sl.addWidget(_section("פריסה"))
-        sl.addLayout(grid)
-        marks = QHBoxLayout()
-        marks.addWidget(self.marks_check)
-        marks.addWidget(self.mark_width_box, 1)
-        sl.addLayout(marks)
-        sl.addWidget(_section("שוליים"))
-        mg = QGridLayout()
-        mg.setHorizontalSpacing(8)
-        for i, label in enumerate(("עליון", "תחתון", "ימין", "שמאל")):
-            mg.addWidget(_dim(label), (i // 2) * 2, i % 2)
-            mg.addWidget(self.margin_boxes[i], (i // 2) * 2 + 1, i % 2)
-        sl.addLayout(mg)
-        pl.addWidget(self.sheet_box)
-        pl.addWidget(_section("ניהול צבע"))
-        grow = QHBoxLayout()
-        grow.setSpacing(8)
-        gname = QLabel("Gamma")
-        gname.setObjectName("Dim")
-        grow.addWidget(gname)
-        grow.addWidget(self.gamma_slider, 1)
-        grow.addWidget(self.gamma_val)
-        pl.addLayout(grow)
-        pl.addWidget(self.gamma_remember)
-        pl.addWidget(_section("Hot Folder"))
-        pl.addLayout(_field("כמות לתמונה חדשה", self.copies_box))
-        pl.addWidget(self.auto_print)
-        pl.addWidget(self.fill_sheet)
-        pl.addStretch()
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(body)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-
-        panel = QFrame()
-        panel.setObjectName("PrintPanel")
-        panel.setFixedWidth(330)
-        outer = QVBoxLayout(panel)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-        outer.addWidget(scroll, 1)
-        foot = QVBoxLayout()
-        foot.setContentsMargins(16, 8, 16, 16)
-        foot.addWidget(self.summary_lbl)
-        foot.addWidget(self.print_btn)
-        sub = QHBoxLayout()
-        sub.setSpacing(6)
-        sub.addWidget(self.pick_btn)
-        sub.addWidget(self.jpeg_btn)
-        foot.addLayout(sub)
-        outer.addLayout(foot)
-        self._on_mode_changed(save=False)
+        self._on_mode_changed()
         return panel
+
+    def _adopt_print_panel(self, panel: PrintPanel) -> None:
+        """Short names for the panel's controls (self.rows_box …) – the window's logic uses them."""
+        self.print_panel = panel
+        for name in PRINT_PANEL_CONTROLS:
+            setattr(self, name, getattr(panel, name))
 
     def _build_status_bar(self) -> None:
         sb = self.statusBar()
@@ -621,10 +436,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"נפתחו הגדרות המדפסת {name} – סגרו את החלון כדי לחזור", 6000)
 
     def _gamma(self) -> float:
-        return self.gamma_slider.value() / 100
-
-    def _on_gamma(self, value: int) -> None:
-        self.gamma_val.setText(ltr(f"{value / 100:.2f}"))
+        return self.print_panel.gamma()
 
     def _printer_key(self) -> str:
         return {PrintMode.A4.value: "a4_printer", PrintMode.SHEET.value: "sheet_printer"}.get(
@@ -1016,9 +828,8 @@ class MainWindow(QMainWindow):
         return magnets
 
     # ================================================================ mode / paper / size
-    def _on_mode_changed(self, *_args, save: bool = True) -> None:
-        self.sheet_box.setVisible(self.mode_box.currentData() == PrintMode.SHEET.value)
-        self.fill_sheet.setVisible(self.mode_box.currentData() == PrintMode.SHEET.value)
+    def _on_mode_changed(self) -> None:
+        self.print_panel.update_mode()
         if hasattr(self, "grid"):
             self._select_saved_printer()
             self._update_summary()
@@ -1481,11 +1292,15 @@ class MainWindow(QMainWindow):
             self.queue.print_item(item.id, self.copies_box.value())
             self.grid.cards[item.id].set_copies(0)
             return
-        # sheet mode: collect Hot Folder photos until a full sheet, then print them together
-        per = max(1, self.rows_box.value() * self.cols_box.value())
+        # sheet mode: collect Hot Folder photos until a full sheet, then print them together.
+        # Only photos never printed: copies stay on the cards after printing, so a printed photo must
+        # not ride along on the next sheet (it did – every sheet re-printed the earlier ones).
+        # The magnets' layout, not the spin boxes (they show the enlargements' when that screen is open).
+        rows, cols = self._layouts["magnets"]
+        per = max(1, rows * cols)
         pending = [(i, self.grid.cards[i].copies()) for i in self.grid.order
-                   if self.queue.items[i].source == "hot" and not self.queue.items[i].in_flight
-                   and self.grid.cards[i].copies() > 0]
+                   if (it := self.queue.items[i]).source == "hot" and not it.in_flight
+                   and it.copies_printed == 0 and self.grid.cards[i].copies() > 0]
         waiting = sum(n for _, n in pending)
         if waiting < per:
             self.statusBar().showMessage(f"Hot Folder: {waiting}/{per} מגנטים לדף הבא", 4000)
@@ -1495,7 +1310,27 @@ class MainWindow(QMainWindow):
                                          ",".join(ids)))
 
     # ================================================================ shutdown
+    def _confirm_close_while_printing(self) -> bool:
+        """Closing mid-print would cut the job off. Ask; "wait" closes by itself when the printer is done."""
+        box = QMessageBox(QMessageBox.Icon.Warning, "הדפסה בתהליך",
+                          f"יש הדפסה שעוד לא הסתיימה ({self.queue.waiting} עבודות ממתינות בתור).\n"
+                          "סגירה עכשיו תעצור אותה באמצע.", parent=self)
+        wait_btn = box.addButton("חכה לסיום ואז סגור", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("סגור עכשיו", QMessageBox.ButtonRole.DestructiveRole)
+        cancel_btn = box.addButton("ביטול", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(wait_btn)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is wait_btn:
+            self.queue.busy_changed.connect(lambda busy: busy or self.close())
+            self.statusBar().showMessage("התוכנה תיסגר כשההדפסה תסתיים", 0)
+            return False
+        return clicked is not cancel_btn
+
     def closeEvent(self, event) -> None:
+        if self.queue.printing_to_printer and not self._confirm_close_while_printing():
+            event.ignore()
+            return
         QApplication.instance().removeEventFilter(self)
         self.thumbs.stop()
         self.enlarge_thumbs.stop()

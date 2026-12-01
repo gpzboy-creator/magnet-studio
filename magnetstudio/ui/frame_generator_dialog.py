@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from PIL import Image
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel,
                              QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout)
 

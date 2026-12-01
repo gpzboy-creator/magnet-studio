@@ -229,10 +229,26 @@ class PrintQueueController(QObject):
         self.job_failed.emit(msg)
 
     # ---------------------------------------------------------------- shutdown
+    @property
+    def printing_to_printer(self) -> bool:
+        """A job for a real printer (not the PDF test target) is running or waiting."""
+        from magnetstudio.services.printer import is_dry_run
+        jobs = ([self.active_job] if self.active_job is not None else []) + list(self.jobs)
+        return any(not is_dry_run(j.printer_name) for j in jobs)
+
     def shutdown(self, timeout_ms: int = 5000) -> None:
-        """Drop waiting jobs and stop the running one (app closing)."""
+        """Drop waiting jobs and stop the running one (app closing). A worker that is still inside the
+        printer driver after timeout_ms is detached and kept alive until it ends – destroying a running
+        QThread aborts the whole process."""
         self.jobs.clear()
         w = self.worker
         if w is not None:
             w.cancel()
-            w.wait(timeout_ms)
+            if not w.wait(timeout_ms):
+                log.warning("Print worker still running at shutdown – detached")
+                w.setParent(None)
+                _DETACHED.add(w)
+                w.finished.connect(lambda w=w: _DETACHED.discard(w))
+
+
+_DETACHED: set = set()      # workers outliving their controller (see shutdown)

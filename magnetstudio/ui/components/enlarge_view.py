@@ -7,7 +7,7 @@ user's choices through signals. Uses the same print panel / preview as the magne
 """
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
 from magnetstudio.core.sizes import ENLARGE_SIZES, get_size

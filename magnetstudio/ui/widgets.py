@@ -7,6 +7,7 @@ from __future__ import annotations
 from PIL import Image, ImageOps
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPixmap
+from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
 def pil_to_pixmap(img: Image.Image) -> QPixmap:
@@ -44,3 +45,25 @@ def make_thumb(path: str, size: int = 72, radius: int = 4) -> QPixmap:
     p.drawPixmap(0, 0, src)
     p.end()
     return out
+
+
+# ---------------------------------------------------------------- panel helpers
+def section_label(title: str) -> QLabel:
+    lbl = QLabel(title)
+    lbl.setObjectName("PanelTitle")
+    return lbl
+
+
+def dim_label(text: str) -> QLabel:
+    lbl = QLabel(text)
+    lbl.setObjectName("Dim")
+    return lbl
+
+
+def field(label: str, widget: QWidget) -> QVBoxLayout:
+    """A dim caption above a control."""
+    box = QVBoxLayout()
+    box.setSpacing(4)
+    box.addWidget(dim_label(label))
+    box.addWidget(widget)
+    return box

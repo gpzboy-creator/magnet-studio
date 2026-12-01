@@ -228,3 +228,17 @@ def test_enlargements_with_frame_option(qapp, tmp_path):
         assert _wait(lambda: all(c._pix is not None for c in ev.grid.cards.values()))
     finally:
         win.close()
+
+
+def test_thermal_pages_follow_the_media_orientation(tmp_path):
+    """Regression: the media is set from the first page; a landscape magnet after a portrait one was
+    shrunk into the portrait page. Now it is turned to fit. Dry-run PDFs never overwrite each other."""
+    from magnetstudio.core.print_jobs import PrintMode
+    from magnetstudio.services.printer import _unique_pdf, orient_like
+    portrait, landscape = Image.new("RGB", (886, 1181)), Image.new("RGB", (1181, 886))
+    assert orient_like(landscape, portrait).size == (886, 1181)
+    assert orient_like(portrait, portrait) is portrait
+    assert orient_like(Image.new("RGB", (500, 500)), portrait).size == (500, 500)
+    a = _unique_pdf(tmp_path, PrintMode.THERMAL)
+    a.write_bytes(b"x")
+    assert _unique_pdf(tmp_path, PrintMode.THERMAL) != a
