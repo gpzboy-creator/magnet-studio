@@ -17,7 +17,8 @@ from PIL import Image  # noqa: E402
 import magnetstudio.core.ai_enhancer as ae  # noqa: E402
 from magnetstudio.core.ai_enhancer import PRESETS, build_lut, enhance, enhance_local  # noqa: E402
 
-BUDGET_MS = 150
+# 150 ms on a real event laptop; shared CI runners (GitHub sets CI=true) are several times slower
+BUDGET_MS = 600 if os.environ.get("CI") else 150
 failures = 0
 
 

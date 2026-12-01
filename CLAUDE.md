@@ -157,7 +157,7 @@ python packaging/build.py                               # → dist/MagnetStudio/
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-47 בדיקות עוברות (Linux). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+48 בדיקות עוברות (Linux). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -177,13 +177,14 @@ python packaging/build.py                               # → dist/MagnetStudio/
 **⚠️ הריפו ציבורי** (כולל טלפון בקרדיט) – שחר צריך להפוך לפרטי ב-Settings › Danger Zone.
 
 **מ-MagnetOti (1.12):** מסך "★ הגדלות" (תמונות בכוכב, 7.5x10/10x15/13x18/15x20, עובי מסגרת, התחל מ1/0, איפוס, גרירה) ·
-Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מדפסת" (Windows: printui /e). 47 בדיקות עוברות.
+Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מדפסת" (Windows: printui /e). 48 בדיקות עוברות.
+תוקנה קריסה אפשרית בתמונות הממוזערות ב-Windows (QImage מ-ImageQt זמני).
 
 **הבא בתור (הצעות):**
 0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
    10x15 (2 בדף). לבדוק ש-Gamma באמת מתקן את ההדפסה מול MagnetOti (אותו ערך → אותה תוצאה?).
 1. **ניקוד עברי נחתך ב-Windows** (נמצא ב-CI: 0.2–1% דיו + יישור לימין) – לבדוק libraqm/python-bidi ב-Windows ולתקן.
-   + לתקן את `test_fonts` (גופן "תורם" לפי מערכת הפעלה; לא לפתוח דיאלוג) ואת סף הזמן ב-`test_ai_enhancer`.
+   + לתקן את `test_fonts` (נתקע ב-CI גם ב-Mac וגם ב-Windows: גופן "תורם" לפי מערכת הפעלה; לא לפתוח דיאלוג).
 2. לפתוח את התצוגה החיה ב-Codespaces בפעם הראשונה ולוודא שעולה (setup.sh לא נבדק ב-Codespaces אמיתי; הקלדה בעברית ב-noVNC).
    אחר כך: להריץ על Windows/Mac אמיתי ולבדוק עם מדפסת אמיתית באירוע ניסיון.
 3. אייקון לאפליקציה (`.ico` / `.icns`) + חתימה (macOS notarization) + installer (Inno Setup / DMG).

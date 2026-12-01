@@ -48,6 +48,17 @@ def test_enlargement_sizes_and_border(tmp_path):
     assert render_magnet(p, "10x15").getpixel((5, 5))[1] < 80, "no border by default"
 
 
+def test_thumbnail_qimage_owns_its_pixels():
+    """Regression: QImage(ImageQt(img)).copy() read freed memory (crashed with two renderer threads)."""
+    import gc
+    from magnetstudio.services.thumbnails import to_qimage
+    q = to_qimage(Image.new("RGB", (37, 21), (10, 200, 30)))
+    gc.collect()
+    [Image.new("RGB", (37, 21), (255, 0, 255)).tobytes() for _ in range(50)]   # reuse freed memory
+    c = q.pixelColor(36, 20)
+    assert (q.width(), q.height(), c.red(), c.green(), c.blue()) == (37, 21, 10, 200, 30)
+
+
 def test_printer_properties_command():
     from magnetstudio.services.printer import DRY_RUN_PRINTER, printer_properties_command
     assert printer_properties_command(DRY_RUN_PRINTER) is None

@@ -10,13 +10,20 @@ import logging
 import threading
 from dataclasses import dataclass
 
-from PIL.ImageQt import ImageQt
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtGui import QImage
 
 from magnetstudio.core.framer import render_magnet_preview
 
 log = logging.getLogger(__name__)
+
+
+def to_qimage(img) -> QImage:
+    """PIL → QImage that owns its pixels. Not QImage(ImageQt(img)).copy(): the temporary ImageQt (and the
+    buffer it holds) is freed before .copy() runs – with two renderer threads that crashed on Windows."""
+    rgb = img.convert("RGB")
+    data = rgb.tobytes("raw", "RGB")
+    return QImage(data, rgb.width, rgb.height, 3 * rgb.width, QImage.Format.Format_RGB888).copy()
 
 
 @dataclass
@@ -91,7 +98,7 @@ class ThumbnailRenderer(QThread):
             try:
                 img = render_magnet_preview(path, params.size_key, params.frame_path, params.photo_filter,
                                             params.frame_landscape, params.max_side, params.border_px)
-                self.ready.emit(item_id, gen, QImage(ImageQt(img.convert("RGB"))).copy())
+                self.ready.emit(item_id, gen, to_qimage(img))
             except Exception as e:  # noqa: BLE001 – a bad file must not stop the other thumbnails
                 log.warning("Thumbnail failed for %s: %s", path, e)
                 self.failed.emit(item_id, str(e))
