@@ -87,7 +87,7 @@ magnetstudio/
     components/photo_grid.py   PhotoGrid + PhotoCard (מגנט מוגמר, ☆, תג, − n +)
     components/enlarge_view.py EnlargeView – מסך "הגדלות" (תמונות בכוכב: גודל, מסגרת כן/לא, שוליים, התחל מ1/0, איפוס)
     components/queue_panel.py  QueuePanel (התור החי, "⚡ תור חי") + QueueCardWidget + ReprintGuard
-    print_preview.py    "בחר דפים…": תיבת סימון לכל דף, סמן/נקה הכל, הקלדת דפים (1,3,5-7), זום, סיכום, הדפסה / JPEG
+    print_preview.py    "בחר דפים…": נפתח מיד, דפים מגיעים תוך כדי בנייה (add_page); סימון, הקלדת דפים, זום, הדפסה / JPEG
     event_date_dialog.py  "מה תאריך האירוע?" – לפני הלבשת מסגרת (תצוגת המסגרת עם התאריך; PNG – אישור ידני)
     designer.py, frame_generator_dialog.py, settings_dialog.py, toast.py
   assets/               לקריאה בלבד: fonts/, templates/ (sample_*), ui/ (SVG),
@@ -119,7 +119,7 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
 - **ביצועים (מחשב ישן):** תמונות נטענות רק דרך `load_image(path, min_size)` – עם `min_size` (גודל ההדפסה) JPEG מפוענח
   מוקטן; להדפסה oversample=2 (אותה איכות), לתצוגה 1. אין פענוח תמונות ב-GUI thread (גם לא לכרטיס) – רק ב-
   `ThumbnailRenderer`. תמונות ממוזערות בגודל המוצג (`PhotoGrid.thumb_px`). "בחר דפים" – דפים בדיסק (`PageFile`,
-  `job.scratch_dir`, נמחק בסוף). Event filter ברמת האפליקציה – רק כשהתור החי פתוח. אחרי שינוי שנוגע במהירות/זיכרון:
+  `job.scratch_dir`, נמחק בסוף) והחלון שלו נפתח לפני שהדפים מוכנים. Event filter ברמת האפליקציה – רק כשהתור החי פתוח. אחרי שינוי שנוגע במהירות/זיכרון:
   `python tools/stress_test.py` (+ `--old-pc` ב-Linux).
 - **תמונה שלא נקראת באצווה** (פגומה / חתוכה / חסרה) – מדולגת (`PrintJob.skipped`), השאר מודפסות; הכרטיס FAILED עם סיבה,
   לא נספר ולא נרשם בהיסטוריה. תמונה בודדת שנכשלת – העבודה נכשלת.
@@ -192,7 +192,7 @@ python packaging/build.py                               # → dist/MagnetStudio/
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-86 בדיקות עוברות (Linux; CI – Windows ו-Mac). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+88 בדיקות עוברות (Linux; CI – Windows ו-Mac). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -227,6 +227,9 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 **יציבות / מחשב ישן (1.12, לילה):** `tools/stress_test.py` + 10 תיקונים (ARCHITECTURE.md › ביצועים): הוספת תמונות בלי
 קפיאה (119→2.4ms לתמונה), פענוח JPEG מוקטן (הדפסה פי ~1.6 מהר, רבע זיכרון, אותה איכות), "בחר דפים" בדיסק (75 דפים:
 1.1GB→300MB), תמונה פגומה באצווה לא עוצרת הדפסה, תמונות 200MP, אין דליפות. 300 תמונות: שיא 474MB בהדפסה.
+
+**תצוגה מקדימה חיה (1.12, לילה):** "בחר דפים…" נפתח מיד (0.07ש' במקום לחכות לכל הדפים) והדפים מופיעים כשהם מוכנים;
+"הדפס" מוקדם מחכה רק לדפים שנבחרו, והבנייה נעצרת כשהחלון נסגר (`MainWindow._preview_live`). 88 בדיקות.
 
 **הבא בתור (הצעות):**
 0. שחר: להריץ `python tools/stress_test.py` על המחשב של האירועים (Windows) ולשלוח את הסיכום.

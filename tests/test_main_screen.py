@@ -41,16 +41,38 @@ def _window(settings_update=None):  # noqa: D401
 
 
 class FakePreview:
-    """Stands in for PrintPreviewDialog: accepts at once with the chosen pages / action."""
+    """Stands in for PrintPreviewDialog (live: pages arrive while they are built). exec() waits until every
+    page is built – a user who looks at all of them – then accepts with the chosen pages / action."""
     select = None          # None = all pages, else list of page indices
     action = "print"
 
-    def __init__(self, pages, owners, info, parent=None):
-        self.pages, self.owners, self.info = pages, owners, info
+    def __init__(self, pages, owners, info, parent=None, total=None):
+        self.pages, self.owners, self.info = list(pages), list(owners), info
+        self.total, self.done = total, False
         FakePreview.last = self
 
+    def add_page(self, i, page, ids):
+        while len(self.pages) <= i:
+            self.pages.append(None)
+            self.owners.append([])
+        self.pages[i], self.owners[i] = page, list(ids)
+
+    def set_progress(self, done, total):
+        pass
+
+    def finish_building(self, n):
+        del self.pages[n:], self.owners[n:]
+        self.done = True
+
     def exec(self):
+        _wait(lambda: self.done, 60)
         return True
+
+    def reject(self):
+        self.done = True
+
+    def deleteLater(self):
+        pass
 
     def selected_indices(self):
         return list(range(len(self.pages))) if FakePreview.select is None else FakePreview.select

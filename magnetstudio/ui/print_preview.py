@@ -1,17 +1,20 @@
 """Print preview ("בחר דפים…"): every printer page with a checkbox – click a page (or its box) to include /
 exclude it, select all / clear all, or type pages ("1,3,5-7"); zoom; a summary – then print the selected
-pages or save them as JPEG files. ("🖨 הדפס" in the main window prints every page without this dialog.)"""
+pages or save them as JPEG files. ("🖨 הדפס" in the main window prints every page without this dialog.)
+
+Live: the dialog opens at once with a placeholder per page (total=…); the pages arrive one by one while they
+are built (add_page / finish_building). "Print" before the chosen pages are ready waits for just those."""
 from __future__ import annotations
 
 from PIL import Image, ImageOps
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                              QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 from magnetstudio.core.print_jobs import PREVIEW_SIDE, PageFile, open_page
 from magnetstudio.ui.widgets import ltr, pil_to_pixmap
-from magnetstudio.ui.theme import repolish
+from magnetstudio.ui.theme import ThemeColors, repolish
 
 
 def parse_pages(text: str, total: int) -> list[int] | None:
@@ -49,12 +52,32 @@ def format_pages(indices: list[int]) -> str:
     return ",".join(parts)
 
 
+def placeholder_pixmap(index: int, aspect: float) -> QPixmap:
+    """A page still being built: page-shaped, dashed border, "בהכנה…" (aspect = width / height)."""
+    h = PREVIEW_SIDE
+    w = max(1, round(h * aspect))
+    pix = QPixmap(w, h)
+    pix.fill(QColor(ThemeColors.BG_CARD))
+    p = QPainter(pix)
+    pen = QPen(QColor(ThemeColors.BORDER_SUBTLE), 6, Qt.PenStyle.DashLine)
+    p.setPen(pen)
+    p.drawRect(3, 3, w - 6, h - 6)
+    p.setPen(QColor(ThemeColors.TEXT_MUTED))
+    font = p.font()
+    font.setPixelSize(44)
+    p.setFont(font)
+    p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, f"⏳\nדף {index + 1}\nבהכנה…")
+    p.end()
+    return pix
+
+
 class PageTile(QFrame):
     toggled = pyqtSignal(int)
 
-    def __init__(self, index: int, total: int, pix: QPixmap, parent=None):
+    def __init__(self, index: int, total: int, pix: QPixmap, parent=None, ready: bool = True):
         super().__init__(parent)
-        self.index, self.total, self._pix = index, total, pix
+        self.index, self.total, self._pix, self.ready = index, total, pix, ready
+        self._h = 380
         self.setObjectName("PageTile")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         lay = QVBoxLayout(self)
@@ -76,7 +99,13 @@ class PageTile(QFrame):
         self.set_height(380)
         self.set_selected(True)
 
+    def set_pix(self, pix: QPixmap) -> None:
+        """The built page replaces the placeholder."""
+        self._pix, self.ready = pix, True
+        self.set_height(self._h)
+
     def set_height(self, h: int) -> None:
+        self._h = h
         pix = self._pix.scaledToHeight(h, Qt.TransformationMode.SmoothTransformation)
         self.image.setPixmap(pix)
         self.image.setFixedSize(pix.size())
@@ -100,12 +129,21 @@ class PageTile(QFrame):
 class PrintPreviewDialog(QDialog):
     """info: printer, paper (label), size_mm (w, h), layout ("2×2"), dpi."""
 
-    def __init__(self, pages: list[Image.Image], owners: list[list[str]], info: dict, parent=None):
+    def __init__(self, pages: list[Image.Image], owners: list[list[str]], info: dict, parent=None,
+                 total: int | None = None):
         super().__init__(parent)
         self.setWindowTitle("תצוגה מקדימה להדפסה")
         self.setObjectName("PreviewDialog")
-        self.pages, self.owners, self.info = pages, owners, info
+        total = max(len(pages), total or 0)
+        # pages / owners per page; None / [] = still being built (live preview)
+        self.pages = list(pages) + [None] * (total - len(pages))
+        self.owners = list(owners) + [[] for _ in range(total - len(pages))]
+        self.info = info
+        self.building = total > len(pages)
         self.action: str | None = None           # "print" | "jpeg"
+        self._pending: str | None = None         # print / jpeg pressed – waiting for the chosen pages
+        w_mm, h_mm = info.get("size_mm") or (3, 4)      # placeholders: the paper's shape until a page arrives
+        self._aspect = min(w_mm, h_mm) / max(w_mm, h_mm)
         self.resize(1200, 820)
 
         root = QVBoxLayout(self)
@@ -122,7 +160,11 @@ class PrintPreviewDialog(QDialog):
         self.sel_chip = QLabel()
         self.sel_chip.setObjectName("CounterChip")
         self.sel_chip.setProperty("accent", True)
+        self.build_label = QLabel()                # "⏳ מכין דפים 5 מתוך 75…" while building
+        self.build_label.setObjectName("Dim")
         hl.addWidget(title)
+        hl.addSpacing(16)
+        hl.addWidget(self.build_label)
         hl.addStretch()
         hl.addWidget(self.sel_chip)
         root.addWidget(head)
@@ -214,13 +256,9 @@ class PrintPreviewDialog(QDialog):
         self.grid.setContentsMargins(20, 20, 20, 20)
         self.grid.setSpacing(18)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
-        for i, page in enumerate(pages):
-            if isinstance(page, PageFile):       # built for the preview: page on disk, small picture here
-                small, page.thumb = page.thumb or open_page(page), None
-            else:
-                small = page
-            small = ImageOps.contain(small, (PREVIEW_SIDE, PREVIEW_SIDE), Image.Resampling.LANCZOS)
-            tile = PageTile(i, len(pages), pil_to_pixmap(small))
+        for i, page in enumerate(self.pages):
+            tile = (PageTile(i, total, self._page_pixmap(page)) if page is not None
+                    else PageTile(i, total, placeholder_pixmap(i, self._aspect), ready=False))
             tile.toggled.connect(self._toggle)
             self.tiles.append(tile)
         self.scroll.setWidget(inner)
@@ -235,7 +273,7 @@ class PrintPreviewDialog(QDialog):
         self.print_btn = QPushButton()
         self.print_btn.setProperty("class", "primary")
         self.print_btn.clicked.connect(lambda: self._finish("print"))
-        jpeg = QPushButton("⬇  שמירה כ-JPEG…")
+        self.jpeg_btn = jpeg = QPushButton("⬇  שמירה כ-JPEG…")
         jpeg.clicked.connect(lambda: self._finish("jpeg"))
         cancel = QPushButton("ביטול")
         cancel.setProperty("ghost", True)
@@ -247,6 +285,66 @@ class PrintPreviewDialog(QDialog):
         root.addWidget(foot)
         self._layout_tiles()
         self._update()
+
+    # ---------------------------------------------------------------- live building
+    def _page_pixmap(self, page) -> QPixmap:
+        if isinstance(page, PageFile):           # built for the preview: page on disk, small picture here
+            small, page.thumb = page.thumb or open_page(page), None
+        else:
+            small = page
+        self._aspect = small.width / max(1, small.height)
+        small = ImageOps.contain(small, (PREVIEW_SIDE, PREVIEW_SIDE), Image.Resampling.LANCZOS)
+        return pil_to_pixmap(small)
+
+    def add_page(self, index: int, page, owners: list[str]) -> None:
+        """A page was built (PageBuilder.page_ready) – it replaces its placeholder."""
+        while index >= len(self.tiles):          # more pages than estimated – never expected, but safe
+            self._add_placeholder()
+        first = not any(t.ready for t in self.tiles)
+        self.pages[index], self.owners[index] = page, list(owners)
+        self.tiles[index].set_pix(self._page_pixmap(page))
+        if first:                                 # placeholders take the real page's shape
+            for t in self.tiles:
+                if not t.ready:
+                    t._pix = placeholder_pixmap(t.index, self._aspect)
+                    t.set_height(self.zoom.value())
+            self._layout_tiles()
+        self._update()
+
+    def _add_placeholder(self) -> None:
+        i = len(self.tiles)
+        self.pages.append(None)
+        self.owners.append([])
+        tile = PageTile(i, i + 1, placeholder_pixmap(i, self._aspect), ready=False)
+        tile.set_height(self.zoom.value())
+        tile.toggled.connect(self._toggle)
+        self.tiles.append(tile)
+        self._layout_tiles()
+
+    def set_progress(self, done: int, total: int) -> None:
+        """Photos rendered so far (between pages)."""
+        if self.building:
+            ready = sum(t.ready for t in self.tiles)
+            self.build_label.setText(f"⏳ מכין דפים: {ready} מתוך {len(self.tiles)} מוכנים "
+                                     f"({done}/{total} תמונות)")
+
+    def finish_building(self, n_pages: int) -> None:
+        """All pages built. Fewer than estimated (unreadable photos skipped) → the extra placeholders go."""
+        self.building = False
+        if 0 < n_pages < len(self.tiles):
+            for t in self.tiles[n_pages:]:
+                t.setParent(None)
+                t.deleteLater()
+            del self.tiles[n_pages:], self.pages[n_pages:], self.owners[n_pages:]
+            for t in self.tiles:
+                t.total = n_pages
+                t.set_selected(t.selected)
+            self._layout_tiles()
+        self._update()
+
+    def _missing(self) -> list[int]:
+        """Chosen pages that are not built yet."""
+        return [t.index for t in self.tiles if t.selected and not t.ready]
 
     # ---------------------------------------------------------------- selection
     def selected_indices(self) -> list[int]:
@@ -302,6 +400,9 @@ class PrintPreviewDialog(QDialog):
 
     def _update(self, from_text: bool = False) -> None:
         n, total = len(self.selected_indices()), len(self.pages)
+        ready = sum(t.ready for t in self.tiles)
+        self.build_label.setText(f"⏳ מכין דפים: {ready} מתוך {total} מוכנים – אפשר כבר לבחור ולהדפיס"
+                                 if self.building else "")
         if not from_text:                       # keep the typed field in step with clicks / buttons
             self.pages_edit.setText(format_pages(self.selected_indices()))
             self.pages_error.setText("")
@@ -311,7 +412,19 @@ class PrintPreviewDialog(QDialog):
         self.summary.setText(
             "<b>סיכום</b><br>"
             f"סה״כ דפים: {total}<br>דפים שנבחרו: {n}<br>מגנטים בדפים שנבחרו: {magnets}"
+            + (" (ועוד בדפים שבהכנה)" if self._missing() else "")
             + (f"<br>גודל דף: {w:g}×{h:g} מ״מ" if w else ""))
+        missing = self._missing()
+        if self._pending and n:
+            if not missing:                       # the chosen pages are ready – go
+                QTimer.singleShot(0, self._go)
+            verb = "מדפיס" if self._pending == "print" else "שומר"
+            self.print_btn.setText(f"⏳ {verb} כשהדפים מוכנים… (עוד {len(missing)})" if missing else f"⏳ {verb}…")
+            self.print_btn.setEnabled(False)
+            self.jpeg_btn.setEnabled(False)
+            return
+        self._pending = None
+        self.jpeg_btn.setEnabled(n > 0)
         self.print_btn.setText("בחרו לפחות דף אחד" if not n else
                                "🖨  הדפס דף 1" if n == 1 else f"🖨  הדפס {n} דפים")
         self.print_btn.setEnabled(n > 0)
@@ -319,5 +432,14 @@ class PrintPreviewDialog(QDialog):
     def _finish(self, action: str) -> None:
         if not self.selected_indices():
             return
-        self.action = action
+        self._pending = action
+        if self._missing():                       # wait – _update goes on when the last chosen page arrives
+            self._update()
+            return
+        self._go()
+
+    def _go(self) -> None:
+        if self._pending is None or self._missing() or not self.selected_indices() or self.result():
+            return
+        self.action, self._pending = self._pending, None
         self.accept()

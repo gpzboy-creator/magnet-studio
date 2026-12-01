@@ -114,12 +114,13 @@ def test_preview_pages_on_disk_deleted_after_print_and_cancel(qapp, tmp_path, mo
         cache = paths.page_cache_dir()
         # cancel → the page files are deleted at once
         FakePreview.select, FakePreview.action = None, "print"
+        waits = FakePreview.exec                       # the fake waits for every page, like a user
         monkeypatch.setattr(FakePreview, "exec", lambda self: False)
         win._print_all("preview")
         assert _wait(lambda: win._builder is None, 60)
         assert not any(cache.glob("*/*.png")), "cancelled preview leaves no files"
         # print the chosen pages → read from disk by the print worker, deleted when the job is done
-        monkeypatch.setattr(FakePreview, "exec", lambda self: True)
+        monkeypatch.setattr(FakePreview, "exec", waits)
         FakePreview.select = [1]
         win._print_lock_until = 0
         win._print_all("preview")
@@ -224,3 +225,71 @@ def test_all_photos_unreadable_fails(tmp_path):
                    photo_copies=[1, 1], layout_opts={"rows": 2, "cols": 2})
     with pytest.raises(PrintError):
         list(job.iter_pages())
+
+
+def test_live_preview_opens_before_pages_are_built(qapp, tmp_path, monkeypatch):
+    """"בחר דפים…" used to show nothing until every page was built (a minute for a big event). Now the
+    dialog opens at once with placeholders; pages arrive one by one; printing the first page while the
+    rest are still building waits only for it, and building stops (no work for pages nobody asked for)."""
+    import magnetstudio.ui.main_window as mw
+    from magnetstudio.ui.print_preview import PrintPreviewDialog
+    seen = {}
+
+    class LivePreview(PrintPreviewDialog):
+        def exec(self):
+            seen["tiles_at_open"] = len(self.tiles)
+            seen["ready_at_open"] = sum(t.ready for t in self.tiles)
+            seen["building_at_open"] = self.building
+            assert _wait(lambda: self.tiles[0].ready, 60)            # the first page shows up …
+            self._select([0])
+            self._finish("print")                                     # … print it right away
+            assert self.action == "print" or self._pending == "print"
+            _wait(lambda: self.result() == 1, 30)
+            seen["building_at_print"] = self.building
+            return self.result()
+
+    monkeypatch.setattr(mw, "PrintPreviewDialog", LivePreview)
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 1})
+    try:
+        items = [win.add_photo(p, "manual", select=False) for p in _photos(tmp_path, 16)]   # 4 pages
+        win._print_all("preview")
+        assert _wait(lambda: win._builder is None and not win.queue.is_busy and win.queue.active_job is None, 90)
+        assert seen["tiles_at_open"] == 4 and seen["ready_at_open"] == 0 and seen["building_at_open"]
+        assert seen["building_at_print"], "printed page 1 while the other pages were still being built"
+        printed = [i for i in items if i.copies_printed]
+        assert len(printed) == 4, "exactly the 4 magnets of page 1"
+        assert len(list((tmp_path / "out").glob("*.pdf"))) == 1
+        from magnetstudio import paths
+        assert not any(paths.page_cache_dir().glob("*/*.png")), "pages deleted after printing"
+    finally:
+        win.close()
+
+
+def test_preview_waits_for_chosen_pages(qapp):
+    """Print pressed before the chosen pages exist → waits ("מדפיס כשהדפים מוכנים"), then goes by itself."""
+    from PIL import Image as PILImage
+
+    from magnetstudio.ui.print_preview import PrintPreviewDialog
+    dlg = PrintPreviewDialog([], [], {"size_mm": (152, 203)}, total=3)
+    try:
+        assert len(dlg.tiles) == 3 and not any(t.ready for t in dlg.tiles) and dlg.building
+        dlg._select([1])
+        dlg._finish("print")
+        assert dlg.result() == 0 and dlg._pending == "print" and not dlg.print_btn.isEnabled()
+        assert "כשהדפים מוכנים" in dlg.print_btn.text()
+        page = PILImage.new("RGB", (600, 800), "white")
+        dlg.add_page(0, page, ["a"])
+        _wait(lambda: False, 0.2)
+        assert dlg.result() == 0, "page 2 is still missing"
+        dlg.add_page(1, page, ["b", "c"])
+        assert _wait(lambda: dlg.result() == 1, 5) and dlg.action == "print"
+        assert dlg.selected_owners() == ["b", "c"]
+        # fewer pages than estimated (an unreadable photo skipped) → extra placeholders removed
+        dlg2 = PrintPreviewDialog([], [], {}, total=3)
+        dlg2.add_page(0, page, ["a"])
+        dlg2.add_page(1, page, ["b"])
+        dlg2.finish_building(2)
+        assert len(dlg2.tiles) == 2 and not dlg2.building and dlg2.print_btn.isEnabled()
+        dlg2.deleteLater()
+    finally:
+        dlg.deleteLater()

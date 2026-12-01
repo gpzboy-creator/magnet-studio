@@ -1182,6 +1182,9 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
                 self.statusBar().showMessage(f"נשלח להדפסה: {job.magnet_count()} {what} · "
                                              f"{job.page_count()} דפים", 5000)
             return
+        if action == "preview":
+            self._preview_live(job)
+            return
         dlg = QProgressDialog("יוצר דפי הדפסה…", "", 0, max(1, len(job.photo_paths)), self)
         dlg.setWindowTitle("MagnetStudio")
         dlg.setCancelButton(None)
@@ -1210,36 +1213,84 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             b.setEnabled(on)
 
     def _after_pages(self, job: PrintJob, pages: list, owners: list, action: str) -> None:
-        """Pages built (PageFile on disk, job.scratch_dir) → preview / JPEG. Whatever is not handed to the
-        print queue is deleted here; the queue deletes the rest when the job is done."""
+        """"⬇ JPEG": every page built (PageFile on disk, job.scratch_dir) → JPEG files, then deleted."""
         try:
-            if pages and self._show_pages(job, pages, owners, action):
-                return                           # queued – the queue owns the pages now
-        except Exception:
+            self._warn_skipped(job)                      # unreadable photos are not on these pages
+            if pages:
+                self._save_pages_jpeg(pages)
+        finally:
             discard_pages(job.scratch_dir)
-            raise
-        discard_pages(job.scratch_dir)
 
-    def _show_pages(self, job: PrintJob, pages: list, owners: list, action: str) -> bool:
-        """→ True when the pages went to the print queue."""
-        self._warn_skipped(job)                          # unreadable photos are not on these pages
-        if action == "jpeg":
-            self._save_pages_jpeg(pages)
-            return False
+    def _preview_info(self, job: PrintJob) -> dict:
         r, c = self.rows_box.value(), self.cols_box.value()
         w, h = self._sheet_size_mm()
         sheet = job.mode == PrintMode.SHEET
-        info = {"printer": "PDF (בדיקה)" if is_dry_run(job.printer_name) else job.printer_name,
+        return {"printer": "PDF (בדיקה)" if is_dry_run(job.printer_name) else job.printer_name,
                 "paper": PAPER_SIZES[self.paper_box.currentData()].label if sheet else self.mode_box.currentText(),
                 "size_mm": (w, h) if sheet else None, "layout": f"{r}×{c}" if sheet else "-", "dpi": 300}
-        preview = PrintPreviewDialog(pages, owners, info, self)
-        if not preview.exec():
-            return False
-        if preview.action == "jpeg":
-            self._save_pages_jpeg(preview.selected_pages())
-            return False
-        return self._submit_pages(job, preview.selected_pages(), preview.selected_owners(),
-                                  len(preview.selected_indices()))
+
+    def _preview_live(self, job: PrintJob) -> None:
+        """"☑ בחר דפים…": the preview opens at once and the pages appear one by one while they are built
+        (it used to wait for every page – over a minute for a big event). "Print" waits only for the chosen
+        pages; building stops when nothing more is needed. Pages go to disk (PageFile); the folder is deleted
+        once both the dialog is closed and the builder has stopped – unless the queue took the pages."""
+        scratch = str(paths.page_cache_dir() / uuid.uuid4().hex[:12])
+        job.scratch_dir = scratch
+        state = {"closed": False, "built": False, "queued": False}
+
+        def maybe_discard() -> None:
+            if state["closed"] and state["built"] and not state["queued"]:
+                discard_pages(scratch)
+
+        builder = PageBuilder(job, self, spill_dir=scratch)
+        dlg = PrintPreviewDialog([], [], self._preview_info(job), self, total=job.page_count())
+
+        def page_ready(i, page, ids) -> None:
+            if not state["closed"]:
+                dlg.add_page(i, page, ids)
+
+        def progress(done, total) -> None:
+            if not state["closed"]:
+                dlg.set_progress(done, total)
+
+        def built(pages, _owners) -> None:
+            if not state["closed"]:
+                dlg.finish_building(len(pages))
+                self._warn_skipped(job)
+
+        def failed(msg) -> None:
+            if not state["closed"]:
+                dlg.reject()
+            self._on_failed(f"יצירת הדפים נכשלה: {msg}")
+
+        def finished() -> None:
+            state["built"] = True
+            maybe_discard()
+
+        builder.page_ready.connect(page_ready)
+        builder.progress.connect(progress)
+        builder.done.connect(built)
+        builder.failed.connect(failed)
+        builder.finished.connect(finished)
+        builder.finished.connect(builder.deleteLater)
+        builder.finished.connect(self._builder_done)
+        self._builder = builder
+        self._set_print_buttons(False)
+        builder.start(QThread.Priority.LowPriority)      # the window first (see print_queue._start_next)
+        try:
+            ok = dlg.exec()
+        finally:
+            state["closed"] = True
+            builder.cancel()                     # the chosen pages are built – the rest is not needed
+        try:
+            if ok and dlg.action == "jpeg":
+                self._save_pages_jpeg(dlg.selected_pages())
+            elif ok:
+                state["queued"] = self._submit_pages(job, dlg.selected_pages(), dlg.selected_owners(),
+                                                     len(dlg.selected_indices()))
+        finally:
+            dlg.deleteLater()
+            maybe_discard()
 
     def _submit_pages(self, job: PrintJob, pages: list, sel_owners: list[str], n_pages: int) -> bool:
         """Queue finished pages; copies are counted per card from the magnets on those pages."""

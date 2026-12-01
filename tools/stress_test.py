@@ -306,10 +306,18 @@ def main() -> int:
     print("\n4b) Print preview of every page (בחר דפים…)")
     import magnetstudio.ui.main_window as mw
 
+    opened = {}
+
     class AutoPreview(mw.PrintPreviewDialog):
+        """The real dialog: notes when it opened and when page 1 appeared, then "prints all" (which waits
+        for the remaining pages, as a user pressing Print early would)."""
         def exec(self):
-            self.action = "print"
-            return True
+            opened["dialog"] = time.perf_counter()
+            pump_until(lambda: self.tiles and self.tiles[0].ready, 120)
+            opened["page1"] = time.perf_counter()
+            self._finish("print")
+            pump_until(lambda: self.result() == 1, 120 + 8 * len(photos))
+            return self.result()
 
     real_preview, mw.PrintPreviewDialog = mw.PrintPreviewDialog, AutoPreview
     try:
@@ -326,6 +334,9 @@ def main() -> int:
         from magnetstudio import paths
         left = list(paths.page_cache_dir().glob("*/*.png"))
         n_pages = -(-len(photos) * ARGS.copies // 4)
+        check("preview: opens at once", opened["dialog"] - t < 1.0,
+              f"window after {opened['dialog'] - t:.2f} s, page 1 after {opened['page1'] - t:.1f} s "
+              f"(was: after every page was built)")
         check("preview: build + print", ok, f"{n_pages} pages in {dt:.1f} s")
         check("preview: memory", sampler.peak - before < 350,
               f"peak {sampler.peak:.0f} MB ({sampler.peak - before:+.0f} MB for {n_pages} pages – on disk, "

@@ -192,3 +192,8 @@ Fallback אופליין, בדיקות), אבל 6 דברים היו מסכנים 
 בדגימת מחסנית) · אין דליפה ב-8 מחזורי הדפסה (התייצבות אחרי המחזור הראשון) · Threads וקבצים פתוחים חוזרים לאפס.
 **לא נבדק במציאות:** Windows אמיתי במחשב ישן עם HDD (פתיחה קרה של Python + Qt מדיסק איטי – צפוי 3-8ש' בפעם הראשונה).
 להריץ שם: `python tools/stress_test.py` (בלי `--old-pc`, שעובד רק ב-Linux).
+
+**תצוגה מקדימה חיה (המשך):** `MainWindow._preview_live` – `PrintPreviewDialog(total=job.page_count())` נפתח עם placeholders;
+`PageBuilder.page_ready` → `add_page`, `done` → `finish_building(n)` (פחות דפים אם דולגו תמונות). `_finish` מסמן
+`_pending` ו-`_update` מקבל כשאין דפים נבחרים חסרים. אחרי `exec` – `builder.cancel()` (בדיקה בין מגנטים דרך
+ה-progress callback). מחיקת `scratch_dir`: רק כש-closed ∧ built ∧ לא נשלח לתור. "⬇ JPEG" מהפאנל – המסלול הקודם.
