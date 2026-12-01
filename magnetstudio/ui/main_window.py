@@ -424,13 +424,17 @@ class MainWindow(QMainWindow):
         self.summary_lbl.setWordWrap(True)
         self.summary_lbl.setTextFormat(Qt.TextFormat.RichText)
         self._media_mm = None
-        self.jpeg_btn = QPushButton("⬇  הורדה (JPEG)")
+        self.jpeg_btn = QPushButton("⬇  JPEG")
         self.jpeg_btn.setToolTip("שמירת דפי ההדפסה כקובצי JPEG לתיקייה")
         self.jpeg_btn.clicked.connect(lambda: self._print_all(action="jpeg"))
         self.print_btn = QPushButton("🖨  הדפס")
         self.print_btn.setProperty("class", "primary")
         self.print_btn.setProperty("big", True)
-        self.print_btn.clicked.connect(self._print_all)
+        self.print_btn.setToolTip("מדפיס את כל הדפים מיד")
+        self.print_btn.clicked.connect(lambda: self._print_all(action="print"))
+        self.pick_btn = QPushButton("☑  בחר דפים…")
+        self.pick_btn.setToolTip("תצוגה מקדימה: בוחרים אילו דפים להדפיס (או לשמור כ-JPEG)")
+        self.pick_btn.clicked.connect(lambda: self._print_all(action="preview"))
 
         for cb in (self.mode_box, self.printer_box, self.paper_box, self.mark_width_box):
             cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -513,7 +517,11 @@ class MainWindow(QMainWindow):
         foot.setContentsMargins(16, 8, 16, 16)
         foot.addWidget(self.summary_lbl)
         foot.addWidget(self.print_btn)
-        foot.addWidget(self.jpeg_btn)
+        sub = QHBoxLayout()
+        sub.setSpacing(6)
+        sub.addWidget(self.pick_btn)
+        sub.addWidget(self.jpeg_btn)
+        foot.addLayout(sub)
         outer.addLayout(foot)
         self._on_mode_changed(save=False)
         return panel
@@ -1284,9 +1292,10 @@ class MainWindow(QMainWindow):
         return self._make_job([self.queue.items[i].path for i in ids], [n for _, n in batch], ",".join(ids),
                               view=self._view)
 
-    def _print_all(self, action: str = "preview") -> None:
-        """"Print": build every page (background) → print preview → print the selected pages.
-        action="jpeg": build the pages and save them as JPEG files."""
+    def _print_all(self, action: str = "print") -> None:
+        """Build every page in the background, then:
+        "print" (🖨 הדפס) – send all pages at once · "preview" (בחר דפים…) – the print preview, print the
+        chosen pages · "jpeg" – save all pages as JPEG files."""
         job = self._batch_job()
         if job is None:
             return
@@ -1309,6 +1318,9 @@ class MainWindow(QMainWindow):
         if action == "jpeg":
             self._save_pages_jpeg(pages)
             return
+        if action == "print":
+            self._submit_pages(job, pages, [o for page in owners for o in page], len(pages))
+            return
         r, c = self.rows_box.value(), self.cols_box.value()
         w, h = self._sheet_size_mm()
         sheet = job.mode == PrintMode.SHEET
@@ -1321,19 +1333,21 @@ class MainWindow(QMainWindow):
         if preview.action == "jpeg":
             self._save_pages_jpeg(preview.selected_pages())
             return
-        sel_owners = preview.selected_owners()
+        self._submit_pages(job, preview.selected_pages(), preview.selected_owners(), len(preview.selected_indices()))
+
+    def _submit_pages(self, job: PrintJob, pages: list, sel_owners: list[str], n_pages: int) -> None:
+        """Queue finished pages; copies are counted per card from the magnets on those pages."""
         ids = list(dict.fromkeys(o for o in sel_owners if o))
         counts = [sel_owners.count(i) for i in ids]
         enlarge = job.kind == "enlarge"
-        pjob = PrintJob(mode=job.mode, printer_name=job.printer_name, images=preview.selected_pages(),
+        pjob = PrintJob(mode=job.mode, printer_name=job.printer_name, images=list(pages),
                         pages_ready=True, magnets=len(sel_owners), tag="" if enlarge else ",".join(ids),
                         photo_copies=counts, out_dir=job.out_dir, kind=job.kind,
                         meta={"counts": dict(zip(ids, counts))} if enlarge else {},
                         job_name=job.job_name, layout_opts=job.layout_opts)
         if self.queue.submit(pjob):
-            n = len(preview.selected_indices())
             what = "הגדלות" if enlarge else "מגנטים"
-            self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} {what} · {n} דפים", 5000)
+            self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} {what} · {n_pages} דפים", 5000)
 
     def _save_pages_jpeg(self, pages: list) -> None:
         folder = QFileDialog.getExistingDirectory(self, "בחר תיקייה לשמירת דפי ההדפסה")

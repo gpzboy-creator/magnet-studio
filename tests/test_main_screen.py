@@ -75,7 +75,7 @@ def test_print_all_via_preview(qapp, tmp_path, monkeypatch):
         win.grid.cards[items[1].id].set_copies(3, emit=True)
         assert "הדפים מלאים" in win.summary_lbl.text()
         win.grid.cards[items[1].id].set_copies(0, emit=True)
-        win._print_all()
+        win._print_all(action="preview")
         assert _wait(lambda: items[0].stage == Stage.PRINTED and items[2].stage == Stage.PRINTED)
         assert FakePreview.last.info["layout"] == "2×2" and len(FakePreview.last.pages) == 2
         assert FakePreview.last.owners[0] == [items[0].id] * 3 + [items[2].id], "copies side by side"
@@ -94,7 +94,7 @@ def test_print_all_via_preview(qapp, tmp_path, monkeypatch):
 
         # only page 2 → only its magnets are counted
         FakePreview.select = [1]
-        win._print_all()
+        win._print_all(action="preview")
         assert _wait(lambda: items[2].copies_printed == 3 and not items[2].in_flight)
         assert items[0].copies_printed == 3 and win.settings["event_sheets"] == 3
 
@@ -132,14 +132,51 @@ def test_preview_dialog_selection(qapp):
     dlg = PrintPreviewDialog(pages, owners, {"printer": "P", "paper": '15x20 (6x8")', "size_mm": (158, 206),
                                              "layout": "2×2", "dpi": 300})
     assert dlg.selected_indices() == [0, 1, 2] and "3 מתוך 3" in dlg.sel_chip.text()
-    dlg._toggle(1)
+    assert dlg.pages_edit.text() == "1-3", "the typed field mirrors the selection"
+    dlg._toggle(1)                                    # click on page 2
     assert dlg.selected_indices() == [0, 2] and dlg.selected_owners() == ["a", "a", "b", "b", "d"]
     assert "הדפס 2 דפים" in dlg.print_btn.text() and "158×206" in dlg.summary.text()
-    dlg.range_radio.setChecked(True)
-    dlg.from_box.setValue(2)
-    dlg.to_box.setValue(3)
-    assert dlg.selected_indices() == [1, 2]
+    assert dlg.pages_edit.text() == "1,3" and not dlg.tiles[1].box.isChecked()
+    dlg.tiles[1].box.click()                          # its checkbox works too
+    assert dlg.selected_indices() == [0, 1, 2]
+    dlg.none_btn.click()
+    assert dlg.selected_indices() == [] and not dlg.print_btn.isEnabled()
+    dlg.pages_edit.textEdited.emit("2-3")             # typing pages
+    assert dlg.selected_indices() == [1, 2] and "הדפס 2 דפים" in dlg.print_btn.text()
+    dlg.pages_edit.textEdited.emit("2,9")             # invalid → shown, selection kept
+    assert dlg.selected_indices() == [1, 2] and "לא תקין" in dlg.pages_error.text()
+    dlg.all_btn.click()
+    assert dlg.selected_indices() == [0, 1, 2] and dlg.pages_error.text() == ""
     dlg.close()
+
+
+def test_parse_and_format_pages():
+    from magnetstudio.ui.print_preview import format_pages, parse_pages
+    assert parse_pages("1,3,5-7", 9) == [0, 2, 4, 5, 6]
+    assert parse_pages(" 7 – 5 , 1,1", 9) == [0, 4, 5, 6], "spaces, en dash, reversed range, duplicates"
+    assert parse_pages("", 3) == [] and parse_pages("0", 3) is None and parse_pages("4", 3) is None
+    assert parse_pages("a", 3) is None and parse_pages("1-", 3) is None
+    assert format_pages([0, 2, 4, 5, 6]) == "1,3,5-7" and format_pages([]) == ""
+
+
+def test_print_button_prints_everything_without_a_dialog(qapp, tmp_path, monkeypatch):
+    import magnetstudio.ui.main_window as mw
+    from magnetstudio.services.print_queue import Stage
+
+    def no_dialog(*a, **k):
+        raise AssertionError("🖨 הדפס must not open the preview")
+    monkeypatch.setattr(mw, "PrintPreviewDialog", no_dialog)
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 0})
+    try:
+        items = [win.add_photo(p, "manual", select=False) for p in _photos(tmp_path, 2)]
+        win.grid.cards[items[0].id].set_copies(3, emit=True)
+        win.grid.cards[items[1].id].set_copies(2, emit=True)
+        win.print_btn.click()
+        assert _wait(lambda: all(i.stage == Stage.PRINTED for i in items))
+        assert (items[0].copies_printed, items[1].copies_printed) == (3, 2)
+        assert win.settings["event_sheets"] == 2, "5 magnets → 2 sheets, all printed"
+    finally:
+        win.close()
 
 
 def test_hot_folder_waits_for_a_full_sheet(qapp, tmp_path):

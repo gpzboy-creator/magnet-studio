@@ -97,7 +97,7 @@ def test_enlargements_screen(qapp, tmp_path, monkeypatch):
 
         # print: enlargement pages (no frame, border), not counted as magnets
         total = win.queue.total_printed
-        win._print_all()
+        win._print_all(action="preview")
         assert _wait(lambda: win.settings["event_sheets"] == 2 and not win.queue.is_busy)
         assert FakePreview.last.owners[0] == [items[0].id, items[2].id]
         assert len(FakePreview.last.pages) == 2 and FakePreview.last.info["layout"] in ("2×1", "1×2")

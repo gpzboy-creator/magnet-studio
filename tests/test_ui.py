@@ -117,7 +117,9 @@ def _run() -> int:
     seen.clear()
     card.btn_copy.click()
     wait_until(lambda: item.copies_printed == 7)
-    check("ENHANCED" in seen and seen.index("ENHANCED") < seen.index("SPOOLING"),
+    # a reprint may first show "בהדפסה" while it waits (QUEUED after an earlier print) – what matters is
+    # that the enhancing stage comes before the actual spooling of this job
+    check("ENHANCED" in seen and "SPOOLING" in seen[seen.index("ENHANCED"):],
           f"enhancer on → ENHANCED before spooling {seen}")
     win.settings["enhance"] = False
 

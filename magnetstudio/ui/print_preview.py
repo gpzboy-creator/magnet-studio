@@ -1,14 +1,50 @@
-"""Print preview (MagnetOti-style): every printer page, click a page to include / exclude it, all pages or
-a range, zoom, a summary – then print the selected pages or save them as JPEG files."""
+"""Print preview ("בחר דפים…"): every printer page with a checkbox – click a page (or its box) to include /
+exclude it, select all / clear all, or type pages ("1,3,5-7"); zoom; a summary – then print the selected
+pages or save them as JPEG files. ("🖨 הדפס" in the main window prints every page without this dialog.)"""
 from __future__ import annotations
 
 from PIL import Image
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
-from PyQt6.QtWidgets import (QButtonGroup, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                             QRadioButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                             QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 from magnetstudio.ui.widgets import ltr, pil_to_pixmap
+
+
+def parse_pages(text: str, total: int) -> list[int] | None:
+    """ "1,3,5-7" (1-based, any order, spaces / "–" ok) → sorted 0-based indices; None if invalid.
+    Empty text → no pages."""
+    out: set[int] = set()
+    for part in text.replace("–", "-").replace("־", "-").replace(" ", "").split(","):
+        if not part:
+            continue
+        lo, sep, hi = part.partition("-")
+        try:
+            a, b = int(lo), int(hi) if sep else int(lo)
+        except ValueError:
+            return None
+        if a > b:
+            a, b = b, a
+        if a < 1 or b > total:
+            return None
+        out.update(range(a - 1, b))
+    return sorted(out)
+
+
+def format_pages(indices: list[int]) -> str:
+    """0-based indices → "1,3,5-7"."""
+    parts, run = [], []
+    for i in sorted(set(indices)):
+        if run and i == run[-1] + 1:
+            run.append(i)
+            continue
+        if run:
+            parts.append(str(run[0] + 1) if len(run) == 1 else f"{run[0] + 1}-{run[-1] + 1}")
+        run = [i]
+    if run:
+        parts.append(str(run[0] + 1) if len(run) == 1 else f"{run[0] + 1}-{run[-1] + 1}")
+    return ",".join(parts)
 
 
 class PageTile(QFrame):
@@ -22,12 +58,13 @@ class PageTile(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
-        self.caption = QLabel()
-        self.caption.setObjectName("PageCaption")
-        self.caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.box = QCheckBox()                 # the page's checkbox (caption)
+        self.box.setObjectName("PageCaption")
+        self.box.setChecked(True)
+        self.box.clicked.connect(lambda _=False: self.toggled.emit(self.index))
         self.image = QLabel()
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.caption)
+        lay.addWidget(self.box, 0, Qt.AlignmentFlag.AlignHCenter)
         lay.addWidget(self.image)
         self.check = QLabel("✓", self.image)
         self.check.setObjectName("PageCheck")
@@ -46,7 +83,10 @@ class PageTile(QFrame):
     def set_selected(self, on: bool) -> None:
         self.selected = on
         self.check.setVisible(on)
-        self.caption.setText(f"דף {self.index + 1} מתוך {self.total}" + (" – נבחר להדפסה" if on else " – לא יודפס"))
+        self.box.blockSignals(True)
+        self.box.setChecked(on)
+        self.box.blockSignals(False)
+        self.box.setText(f"דף {self.index + 1} מתוך {self.total}" + (" – יודפס" if on else " – לא יודפס"))
         self.setProperty("selected", on)
         self.style().unpolish(self)
         self.style().polish(self)
@@ -98,25 +138,32 @@ class PrintPreviewDialog(QDialog):
         sl = QVBoxLayout(side)
         sl.setContentsMargins(16, 16, 16, 16)
         sl.setSpacing(10)
-        self.all_radio = QRadioButton("כל הדפים")
-        self.range_radio = QRadioButton("טווח עמודים")
-        grp = QButtonGroup(self)
-        grp.addButton(self.all_radio)
-        grp.addButton(self.range_radio)
-        self.all_radio.setChecked(True)
-        self.from_box, self.to_box = QSpinBox(), QSpinBox()
-        for b in (self.from_box, self.to_box):
-            b.setRange(1, max(1, len(pages)))
-        self.to_box.setValue(len(pages))
         self.tiles: list[PageTile] = []          # built below; signals connected after they exist
-        rng = QHBoxLayout()
-        rng.addWidget(QLabel("מ-"))
-        rng.addWidget(self.from_box)
-        rng.addWidget(QLabel("עד"))
-        rng.addWidget(self.to_box)
-        sl.addWidget(self.all_radio)
-        sl.addWidget(self.range_radio)
-        sl.addLayout(rng)
+        pick = QLabel("בחירת דפים")
+        pick.setObjectName("PanelTitle")
+        self.all_btn = QPushButton("☑  סמן הכל")
+        self.none_btn = QPushButton("☐  נקה הכל")
+        for b in (self.all_btn, self.none_btn):
+            b.setProperty("tonal", True)
+        self.all_btn.clicked.connect(lambda: self._select(range(len(self.pages))))
+        self.none_btn.clicked.connect(lambda: self._select([]))
+        btns = QHBoxLayout()
+        btns.addWidget(self.all_btn)
+        btns.addWidget(self.none_btn)
+        self.pages_edit = QLineEdit()
+        self.pages_edit.setPlaceholderText("למשל 1,3,5-7")
+        self.pages_edit.setToolTip("מספרי הדפים להדפסה: בודדים בפסיקים, טווח במקף (1,3,5-7)")
+        self.pages_edit.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        self.pages_edit.textEdited.connect(self._typed)
+        self.pages_error = QLabel("")
+        self.pages_error.setObjectName("ErrorText")
+        sl.addWidget(pick)
+        sl.addLayout(btns)
+        edit_lbl = QLabel("דפים להדפסה:")
+        edit_lbl.setObjectName("Dim")
+        sl.addWidget(edit_lbl)
+        sl.addWidget(self.pages_edit)
+        sl.addWidget(self.pages_error)
         for label, value in (("מדפסת", info.get("printer", "")), ("גודל נייר", info.get("paper", "")),
                              ("פריסה", info.get("layout", "")), ("איכות", f"{info.get('dpi', 300)} DPI")):
             box = QFrame()
@@ -145,7 +192,7 @@ class PrintPreviewDialog(QDialog):
         bar.setObjectName("ToolRow")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(16, 6, 16, 6)
-        hint = QLabel("👆 לחצו על דף כדי לבחור או לבטל אותו")
+        hint = QLabel("👆 לחצו על דף (או על התיבה שלו) כדי לבחור או לבטל אותו")
         hint.setObjectName("Dim")
         self.zoom = QSlider(Qt.Orientation.Horizontal)
         self.zoom.setRange(200, 900)
@@ -194,9 +241,6 @@ class PrintPreviewDialog(QDialog):
         fl.addStretch()
         fl.addWidget(cancel)
         root.addWidget(foot)
-        for b in (self.from_box, self.to_box):
-            b.valueChanged.connect(self._apply_range)
-        self.all_radio.toggled.connect(self._apply_range)
         self._layout_tiles()
         self._update()
 
@@ -214,11 +258,22 @@ class PrintPreviewDialog(QDialog):
         self.tiles[index].set_selected(not self.tiles[index].selected)
         self._update()
 
-    def _apply_range(self, *_):
-        lo, hi = sorted((self.from_box.value(), self.to_box.value()))
+    def _select(self, indices) -> None:
+        wanted = set(indices)
         for t in self.tiles:
-            t.set_selected(self.all_radio.isChecked() or lo <= t.index + 1 <= hi)
+            t.set_selected(t.index in wanted)
         self._update()
+
+    def _typed(self, text: str) -> None:
+        """Typing pages selects exactly them (live); an invalid entry is shown, the selection stays."""
+        pages = parse_pages(text, len(self.pages))
+        if pages is None:
+            self.pages_error.setText(f"מספר דף לא תקין – יש {len(self.pages)} דפים")
+            return
+        self.pages_error.setText("")
+        for t in self.tiles:
+            t.set_selected(t.index in pages)
+        self._update(from_text=True)
 
     def _zoom(self, h: int) -> None:
         for t in self.tiles:
@@ -241,16 +296,20 @@ class PrintPreviewDialog(QDialog):
         super().showEvent(e)
         QTimer.singleShot(0, self._layout_tiles)
 
-    def _update(self) -> None:
+    def _update(self, from_text: bool = False) -> None:
         n, total = len(self.selected_indices()), len(self.pages)
+        if not from_text:                       # keep the typed field in step with clicks / buttons
+            self.pages_edit.setText(format_pages(self.selected_indices()))
+            self.pages_error.setText("")
         magnets = len([o for o in self.selected_owners()])
-        self.sel_chip.setText(ltr(f"✓ {n} מתוך {total} דפים נבחרו"))
+        self.sel_chip.setText(f"✓ נבחרו {n} מתוך {total} דפים")
         w, h = self.info.get("size_mm") or (0, 0)
         self.summary.setText(
             "<b>סיכום</b><br>"
             f"סה״כ דפים: {total}<br>דפים שנבחרו: {n}<br>מגנטים בדפים שנבחרו: {magnets}"
             + (f"<br>גודל דף: {w:g}×{h:g} מ״מ" if w else ""))
-        self.print_btn.setText(f"🖨  הדפס {n} דפים")
+        self.print_btn.setText("בחרו לפחות דף אחד" if not n else
+                               "🖨  הדפס דף 1" if n == 1 else f"🖨  הדפס {n} דפים")
         self.print_btn.setEnabled(n > 0)
 
     def _finish(self, action: str) -> None:

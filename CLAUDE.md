@@ -81,7 +81,7 @@ magnetstudio/
     components/photo_grid.py   PhotoGrid + PhotoCard (מגנט מוגמר, ☆, תג, − n +)
     components/enlarge_view.py EnlargeView – מסך "הגדלות" (תמונות בכוכב: גודל, עובי מסגרת, התחל מ1/0, איפוס)
     components/queue_panel.py  QueuePanel (התור החי, "⚡ תור חי") + QueueCardWidget + ReprintGuard
-    print_preview.py    תצוגה מקדימה להדפסה: בחירת דפים, טווח, זום, סיכום, הדפסה / JPEG
+    print_preview.py    "בחר דפים…": תיבת סימון לכל דף, סמן/נקה הכל, הקלדת דפים (1,3,5-7), זום, סיכום, הדפסה / JPEG
     designer.py, frame_generator_dialog.py, settings_dialog.py, toast.py
   assets/               לקריאה בלבד: fonts/, templates/ (sample_*), ui/ (SVG),
                         libs/ (FriBiDi 1.0.16, LGPL – נבנה ב-.github/workflows/fribidi.yml; לא לערוך ידנית)
@@ -164,7 +164,7 @@ python packaging/build.py                               # → dist/MagnetStudio/
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-49 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+51 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -186,6 +186,9 @@ python packaging/build.py                               # → dist/MagnetStudio/
 **מ-MagnetOti (1.12):** מסך "★ הגדלות" (תמונות בכוכב, 7.5x10/10x15/13x18/15x20, עובי מסגרת, התחל מ1/0, איפוס, גרירה) ·
 Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מדפסת" (Windows: printui /e). 48 בדיקות עוברות.
 תוקנה קריסה אפשרית בתמונות הממוזערות ב-Windows (QImage מ-ImageQt זמני).
+
+**הדפסה (1.12):** "🖨 הדפס" שולח את כל הדפים מיד · "☑ בחר דפים…" – תצוגה מקדימה עם תיבות סימון, סמן/נקה הכל,
+והקלדת דפים (1,3,5-7). 51 בדיקות.
 
 **הבא בתור (הצעות):**
 0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות

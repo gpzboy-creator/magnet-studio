@@ -495,6 +495,8 @@ def app_qss() -> str:
     #PageTile[selected="true"] {{ border-color: {C.ACCENT_CYAN}; background: {C.BG_HIGHLIGHT}; }}
     #PageCaption {{ background: {C.BG_HIGHLIGHT}; color: {C.ACCENT_CYAN}; border-radius: 10px; padding: 3px 10px;
                     font-size: 12px; font-weight: 600; }}
+    #PageTile[selected="false"] #PageCaption {{ background: {C.BG_ROOT}; color: {C.TEXT_MUTED}; }}
+    #ErrorText {{ color: {C.ACCENT_CORAL}; font-size: 12px; }}
     #PageCheck {{ background: {C.ACCENT_CYAN}; color: {C.TEXT_ON_ACCENT}; border-radius: 14px; font-weight: 800; }}
     #InfoRow {{ background: {C.BG_ELEVATED}; border: 1px solid {C.BORDER_SUBTLE}; border-radius: 10px; }}
     #InfoValue {{ font-weight: 700; color: {C.TEXT_PRIMARY}; }}
