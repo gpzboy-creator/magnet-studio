@@ -62,7 +62,7 @@ magnetstudio/
     ai_enhancer.py      LUT מקומי + Gemini (enhance_local / enhance_cloud / enhance)
     layout.py           פריסת A4 (best-fit)
     print_jobs.py       PrintJob, PrintMode, build_pages, prepare_jobs (בלי Qt)
-    watcher.py          מעקב תיקייה (watchdog)
+    watcher.py          מעקב תיקייה (watchdog): created + moved, כל קובץ פעם אחת, מחכה שהתמונה שלמה
     settings.py         הגדרות: שמירה אטומית, טעינה בטוחה
     secrets.py          מפתח Gemini ב-keychain (keyring) + Fallback
     migrate.py          העתקה חד-פעמית מהמבנה הישן (config/, assets/ בתוך הריפו)
@@ -75,7 +75,8 @@ magnetstudio/
     page_builder.py     בניית דפי הדפסה ברקע לתצוגה מקדימה / JPEG (דף → כרטיסים)
     enhancement_worker.py, generator_worker.py, fonts_qt.py
   ui/                   PyQt6 widgets בלבד
-    main_window.py      חלון ראשי בסגנון MagnetOti: רשת תמונות + פאנל הדפסה + תור חי; בונה PrintJob (job_factory)
+    main_window.py      חלון ראשי בסגנון MagnetOti: רשת תמונות + תור חי + הלוגיקה של פאנל ההדפסה; בונה PrintJob
+    components/print_panel.py  PrintPanel – ווידג'טים של פאנל ההדפסה (אותות; החלון מחזיק את הלוגיקה)
     theme.py            ערכות בהירה/כהה (set_mode: auto/light/dark), ThemeColors, QSS, RTL גלובלי
     widgets.py          ltr(), make_thumb()
     components/photo_grid.py   PhotoGrid + PhotoCard (מגנט מוגמר, ☆, תג, − n +)
@@ -133,6 +134,9 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
   (`ReprintGuard`) – Esc/↑/↓ מבטלים · כפתור "הדפס" בעכבר/מגע מדפיס מיד. כפתורי הכרטיסייה NoFocus.
   רווח מוחזק (auto-repeat) לא נחשב לחיצה כפולה. תמונה שכבר בתור לא נשלחת שוב ברווח.
 - עבודה ארוכה (הדפסה, שיפור ענן, מחולל AI) – תמיד ב-QThread, אף פעם לא ב-GUI thread.
+- **הדפסה בזרם:** `PrintJob.iter_pages()` בונה דף-דף; ה-Worker מדפיס תוך כדי (לא לבנות רשימת כל המגנטים).
+  "הדפס" נעול 1.5 ש' / בזמן בניית דפים (לחיצה כפולה). המקלדת (רווח) מדפיסה רק כשהתור החי פתוח.
+  Hot Folder "דף מלא" אוסף רק תמונות שלא הודפסו (`copies_printed == 0`) – הכמויות נשארות בכרטיסים.
 - הגדרות: לשמור רק דרך `MainWindow.persist_settings(reason)` – אחרי כל הדפסה, שינוי מסגרת,
   Hot Folder, מתג שיפור, דיאלוג הגדרות וסגירה. `save_settings` אטומי ולא זורק.
 - לוג: `log = logging.getLogger(__name__)` בכל מודול; שגיאה לא צפויה → `log.exception(...)`.
@@ -166,7 +170,7 @@ python packaging/build.py                               # → dist/MagnetStudio/
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-53 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+64 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -190,7 +194,9 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 תוקנה קריסה אפשרית בתמונות הממוזערות ב-Windows (QImage מ-ImageQt זמני).
 
 **הדפסה (1.12):** "🖨 הדפס" שולח את כל הדפים מיד · "☑ בחר דפים…" – תצוגה מקדימה עם תיבות סימון, סמן/נקה הכל,
-והקלדת דפים (1,3,5-7). הגדלות גם עם מסגרת המגנט (לכולן / לכל כרטיס). 53 בדיקות.
+והקלדת דפים (1,3,5-7). הגדלות גם עם מסגרת המגנט (לכולן / לכל כרטיס).
+**סקירה שנייה (1.12):** 11 באגים תוקנו (ARCHITECTURE.md › סקירה שנייה) – בהם הדפסה כפולה ב-Hot Folder ובלחיצה
+כפולה, רווח שהדפיס בלי תור חי, Hot Folder שפספס קבצים; הדפסה בזרם (זיכרון קבוע). 64 בדיקות.
 
 **הבא בתור (הצעות):**
 0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
@@ -200,5 +206,6 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 2. לפתוח את התצוגה החיה ב-Codespaces בפעם הראשונה ולוודא שעולה (setup.sh לא נבדק ב-Codespaces אמיתי; הקלדה בעברית ב-noVNC).
    אחר כך: להריץ על Windows/Mac אמיתי ולבדוק עם מדפסת אמיתית באירוע ניסיון.
 3. אייקון לאפליקציה (`.ico` / `.icns`) + חתימה (macOS notarization) + installer (Inno Setup / DMG).
+5. מבנה (המלצות מהסקירה): לוגיקת ההגדלות וזרימת ההדפסה מ-`main_window.py` לבקרים נפרדים; לפצל את `designer.py`.
 4. ~~בדיקות חוסמות~~ – 1.12: השחרור "latest" מתפרסם רק אם הבדיקות ב-Windows עברו (Mac – מדווח, לא חוסם).
    בדיקה שנכשלה = אין הורדה חדשה, המפעיל ממשיך עם הגרסה הטובה האחרונה. לבדוק מה נכשל: Actions › Build app.
