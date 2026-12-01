@@ -474,6 +474,9 @@ def app_qss() -> str:
     QToolButton#CardOverlay {{ background: rgba(20, 26, 34, 0.55); color: #FFFFFF; border: none; border-radius: 14px;
                                min-width: 28px; min-height: 28px; padding: 0; font-size: 16px; }}
     QToolButton#CardOverlay:checked {{ color: {C.ACCENT_WARM}; }}
+    QToolButton#CardFrameToggle {{ background: rgba(20, 26, 34, 0.55); color: #FFFFFF; border: none; border-radius: 12px;
+                                   padding: 4px 10px; font-size: 12px; font-weight: 600; }}
+    QToolButton#CardFrameToggle:checked {{ background: {C.ACCENT_CYAN}; color: {C.TEXT_ON_ACCENT}; }}
     #CardBadge {{ color: #FFFFFF; background: {C.ACCENT_MINT}; border-radius: 9px; padding: 2px 9px;
                   font-size: 11px; font-weight: 700; }}
     QToolButton#Stepper {{ background: {C.BG_ELEVATED}; color: {C.ACCENT_CYAN}; border: 1px solid {C.BORDER_SUBTLE};

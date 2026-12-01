@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from PyQt6.QtCore import QThread, pyqtSignal
 from PyQt6.QtGui import QImage
 
-from magnetstudio.core.framer import render_magnet_preview
+from magnetstudio.core.framer import render_enlargement_preview, render_magnet_preview
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +39,7 @@ class ThumbParams:
     photo_filter: object = None
     max_side: int = 420
     border_px: int = 0          # enlargements: plain border instead of a frame
+    enlarge_frame_size: str = ""  # enlargements: magnet size of the frame (set → render_enlargement_preview)
 
 
 # Running renderers are kept alive here: Qt aborts the process if a QThread object is destroyed while
@@ -101,8 +102,13 @@ class ThumbnailRenderer(QThread):
                 item_id = next(iter(self._todo))
                 gen, path, params = self._todo.pop(item_id)
             try:
-                img = render_magnet_preview(path, params.size_key, params.frame_path, params.photo_filter,
-                                            params.frame_landscape, params.max_side, params.border_px)
+                if params.enlarge_frame_size:
+                    img = render_enlargement_preview(path, params.size_key, params.frame_path, params.photo_filter,
+                                                     params.frame_landscape, params.border_px,
+                                                     params.enlarge_frame_size, params.max_side)
+                else:
+                    img = render_magnet_preview(path, params.size_key, params.frame_path, params.photo_filter,
+                                                params.frame_landscape, params.max_side, params.border_px)
                 self.ready.emit(item_id, gen, to_qimage(img))
             except Exception as e:  # noqa: BLE001 – a bad file must not stop the other thumbnails
                 log.warning("Thumbnail failed for %s: %s", path, e)

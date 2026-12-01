@@ -176,3 +176,55 @@ def test_printer_properties_button(qapp, monkeypatch):
         assert _wait(lambda: "media" in calls), calls
     finally:
         win.close()
+
+
+def test_framed_enlargement_scales_the_whole_magnet(tmp_path):
+    """An enlargement with the magnet frame: the framed magnet scaled up whole (not stretched)."""
+    from magnetstudio.core.framer import render_enlargement
+    photo = tmp_path / "p.jpg"
+    Image.new("RGB", (2000, 3000), (30, 30, 200)).save(photo)
+    frame = tmp_path / "frame.png"                      # 7.5x10 frame: red 40px border, clear centre
+    f = Image.new("RGBA", (886, 1181), (220, 20, 20, 255))
+    f.paste((0, 0, 0, 0), (40, 40, 846, 1141))
+    f.save(frame)
+    big = render_enlargement(photo, "15x20", frame, frame_size="7.5x10")
+    assert big.size == (1772, 2362), "15x20 = 2× the magnet – filled exactly"
+    assert big.getpixel((10, 10))[0] > 200 and big.getpixel((886, 1181))[2] > 150, "frame scaled, photo inside"
+    mid = render_enlargement(photo, "10x15", frame, frame_size="7.5x10")
+    assert mid.size == (1181, 1772)
+    # 3:4 magnet in a 2:3 print → full width, white bands top and bottom (no distortion)
+    assert mid.getpixel((590, 20)) == (255, 255, 255) and mid.getpixel((590, 1750)) == (255, 255, 255)
+    assert mid.getpixel((20, 886))[0] > 200, "frame edge at the print's side"
+    plain = render_enlargement(photo, "10x15", None, border_px=12)
+    assert plain.getpixel((5, 5)) == (255, 255, 255) and plain.getpixel((30, 886))[2] > 150
+
+
+def test_enlargements_with_frame_option(qapp, tmp_path):
+    win = _window({"output_folder": str(tmp_path / "out")})
+    try:
+        ev = win.enlarge_view
+        frame = tmp_path / "f.png"
+        Image.new("RGBA", (886, 1181), (200, 0, 0, 255)).save(frame)
+        win.frame_box.addItem("test", str(frame))
+        win.frame_box.setCurrentIndex(win.frame_box.count() - 1)
+        a, b = [win.add_photo(p, "manual", select=False) for p in _photos(tmp_path, 2)]
+        win._set_starred(a.id, True)
+        assert not ev.grid.cards[a.id].has_frame(), "default: without the frame"
+        assert not win.grid.cards[a.id].frame_btn.isVisibleTo(win.grid.cards[a.id]), "no toggle on magnet cards"
+        ev.frame_box.setCurrentIndex(1)                     # all → with the magnet frame
+        assert ev.grid.cards[a.id].has_frame() and win.settings["enlarge_framed"] is True
+        win._set_starred(b.id, True)
+        assert ev.grid.cards[b.id].has_frame(), "new enlargements follow the bar"
+        ev.grid.cards[b.id].frame_btn.click()               # this one without
+        assert not ev.grid.cards[b.id].has_frame()
+        win._set_view("enlarge")
+        job = win._batch_job()
+        assert job.kind == "enlarge" and job.frame_path == str(frame)
+        assert job.meta["framed"] == [True, False] and job.meta["frame_size"] == "7.5x10"
+        imgs, owners = job.render_with_owners()
+        assert owners == [a.id, b.id]
+        assert imgs[0].getpixel((5, imgs[0].height // 2))[0] > 150, "framed one has the red frame"
+        assert imgs[1].getpixel((5, imgs[1].height // 2))[0] < 150, "the other one has no frame"
+        assert _wait(lambda: all(c._pix is not None for c in ev.grid.cards.values()))
+    finally:
+        win.close()

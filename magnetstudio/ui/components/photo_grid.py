@@ -20,8 +20,9 @@ class PhotoCard(QFrame):
     double_clicked = pyqtSignal(str)
     star_toggled = pyqtSignal(str, bool)
     remove_requested = pyqtSignal(str)
+    frame_toggled = pyqtSignal(str, bool)
 
-    def __init__(self, item_id: str, name: str, width: int = 260, parent=None):
+    def __init__(self, item_id: str, name: str, width: int = 260, parent=None, frame_toggle: bool = False):
         super().__init__(parent)
         self.item_id = item_id
         self.name = name
@@ -52,6 +53,14 @@ class PhotoCard(QFrame):
         self.badge = QLabel("", self.thumb)
         self.badge.setObjectName("CardBadge")
         self.badge.hide()
+        # enlargements: with / without the magnet frame (per photo)
+        self.frame_btn = QToolButton(self.thumb)
+        self.frame_btn.setObjectName("CardFrameToggle")
+        self.frame_btn.setCheckable(True)
+        self.frame_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.frame_btn.toggled.connect(self._on_frame)
+        self.frame_btn.setVisible(frame_toggle)
+        self._label_frame()
 
         # copies stepper
         row = QHBoxLayout()
@@ -114,6 +123,16 @@ class PhotoCard(QFrame):
         self.star.setText("★" if on else "☆")
         self.star.blockSignals(False)
 
+    def has_frame(self) -> bool:
+        return self.frame_btn.isChecked()
+
+    def set_frame(self, on: bool, emit: bool = False) -> None:
+        if not emit:
+            self.frame_btn.blockSignals(True)
+        self.frame_btn.setChecked(on)
+        self.frame_btn.blockSignals(False)
+        self._label_frame()
+
     def set_selected(self, on: bool) -> None:
         self.setProperty("selected", on)
         self.style().unpolish(self)
@@ -131,6 +150,17 @@ class PhotoCard(QFrame):
         self.star.setText("★" if on else "☆")
         self.star_toggled.emit(self.item_id, on)
 
+    def _label_frame(self) -> None:
+        on = self.frame_btn.isChecked()
+        self.frame_btn.setText("🖼 עם מסגרת" if on else "▢ בלי מסגרת")
+        self.frame_btn.setToolTip("לחיצה: להדפיס את ההגדלה הזו " + ("בלי מסגרת" if on else "עם מסגרת המגנט"))
+        self.frame_btn.adjustSize()
+        self._place_overlays()
+
+    def _on_frame(self, on: bool) -> None:
+        self._label_frame()
+        self.frame_toggled.emit(self.item_id, on)
+
     def _rescale(self) -> None:
         if self._pix is not None:
             self.thumb.setPixmap(self._pix.scaled(self.thumb.size() - QSize(4, 4),
@@ -142,6 +172,8 @@ class PhotoCard(QFrame):
         self.star.adjustSize()
         # RTL widget: x=0 is the visual left; MagnetOti has ☆ top-left and the badge bottom-right
         self.star.move(6, 6)
+        if hasattr(self, "frame_btn"):
+            self.frame_btn.move(max(0, self.thumb.width() - self.frame_btn.width() - 6), 6)
         self.badge.move(max(0, self.thumb.width() - self.badge.width() - 6),
                         max(0, self.thumb.height() - self.badge.height() - 6))
 
@@ -172,11 +204,13 @@ class PhotoGrid(QScrollArea):
     card_double_clicked = pyqtSignal(str)
     remove_requested = pyqtSignal(str)
     star_toggled = pyqtSignal(str, bool)
+    frame_toggled = pyqtSignal(str, bool)
 
     def __init__(self, parent=None, *, empty_icon: str = "🖼", empty_title: str = "גררו תמונות לכאן",
                  empty_sub: str = "או לחצו על הכפתור למטה", upload_text: str = "📂  העלאת תמונות",
-                 footer: bool = True):
+                 footer: bool = True, frame_toggles: bool = False):
         super().__init__(parent)
+        self._frame_toggles = frame_toggles
         self.setObjectName("PhotoGrid")
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -239,7 +273,8 @@ class PhotoGrid(QScrollArea):
 
     # ---------------------------------------------------------------- cards
     def add_card(self, item_id: str, name: str) -> PhotoCard:
-        card = PhotoCard(item_id, name, self.card_width)
+        card = PhotoCard(item_id, name, self.card_width, frame_toggle=self._frame_toggles)
+        card.frame_toggled.connect(self.frame_toggled)
         card.copies_changed.connect(self.copies_changed)
         card.clicked.connect(self._on_clicked)
         card.double_clicked.connect(self.card_double_clicked)

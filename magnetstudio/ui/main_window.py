@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QProgressDialog, QC
                              QMainWindow)
 
 from magnetstudio import __version__, paths
-from magnetstudio.core.framer import is_template, make_enhance_filter, render_magnet
+from magnetstudio.core.framer import render_enlargement, is_template, make_enhance_filter, render_magnet
 from magnetstudio.core.layout import auto_grid, plan_grid
 from magnetstudio.core.settings import save_settings
 from magnetstudio.core.sizes import DEFAULT_ENLARGE_SIZE, ENLARGE_SIZES, MAGNET_SIZES, PAPER_SIZES, get_size
@@ -157,7 +157,7 @@ class MainWindow(QMainWindow):
         # ---- enlargements screen (same place as the grid; "★ הגדלות" switches)
         s = self.settings
         self.enlarge_view = EnlargeView(s["enlarge_size"], int(s.get("enlarge_border_px") or 0),
-                                        int(s.get("enlarge_start_copies", 1)))
+                                        int(s.get("enlarge_start_copies", 1)), bool(s.get("enlarge_framed")))
         ev = self.enlarge_view
         ev.grid.set_card_width(self.grid.card_width)
         ev.grid.copies_changed.connect(lambda *_: self._update_summary())
@@ -168,6 +168,8 @@ class MainWindow(QMainWindow):
         ev.size_changed.connect(self._on_enlarge_size)
         ev.border_changed.connect(self._on_enlarge_border)
         ev.start_changed.connect(self._on_enlarge_start)
+        ev.frame_mode_changed.connect(self._on_enlarge_frame_mode)
+        ev.grid.frame_toggled.connect(lambda i, _on: self._rethumb_enlargement(i))
         ev.reset_requested.connect(self._reset_enlargements)
         ev.upload_clicked.connect(lambda: self._open_photo(star=True))
         self.center = QStackedWidget()
@@ -774,19 +776,36 @@ class MainWindow(QMainWindow):
                            None if is_template(frame) else self.settings.get("frame_landscape"),
                            make_enhance_filter(self.settings), max_side=520)
 
-    def _enlarge_params(self) -> ThumbParams:
+    def _enlarge_frames(self) -> tuple[str | None, str | None]:
+        """The magnet frame(s) chosen on the magnets screen – used by framed enlargements."""
+        frame = self.frame_box.currentData()
+        landscape = None if is_template(frame) else self.settings.get("frame_landscape")
+        return frame, landscape
+
+    def _enlarge_params(self, item_id: str | None = None) -> ThumbParams:
         ev = self.enlarge_view
-        return ThumbParams(ev.size_key(), None, None, make_enhance_filter(self.settings), max_side=520,
-                           border_px=ev.border_px())
+        card = ev.grid.cards.get(item_id) if item_id else None
+        framed = card.has_frame() if card is not None else ev.framed()
+        frame, landscape = self._enlarge_frames() if framed else (None, None)
+        return ThumbParams(ev.size_key(), frame, landscape, make_enhance_filter(self.settings), max_side=520,
+                           border_px=ev.border_px(),
+                           enlarge_frame_size=self.size_box.currentData() if frame or landscape else "")
+
+    def _rethumb_enlargement(self, item_id: str) -> None:
+        item = self.queue.get(item_id)
+        if item is not None and item_id in self.enlarge_view.grid.cards:
+            self.enlarge_thumbs.request(item_id, item.path, self._enlarge_params(item_id))
 
     def _rerender_thumbs(self) -> None:
-        for renderer, grid, params in ((self.thumbs, self.grid, self._thumb_params()),
-                                       (self.enlarge_thumbs, self.enlarge_view.grid, self._enlarge_params())):
-            renderer.invalidate()
-            for item_id in grid.order:
-                item = self.queue.get(item_id)
-                if item:
-                    renderer.request(item_id, item.path, params)
+        self.thumbs.invalidate()
+        params = self._thumb_params()
+        for item_id in self.grid.order:
+            item = self.queue.get(item_id)
+            if item:
+                self.thumbs.request(item_id, item.path, params)
+        self.enlarge_thumbs.invalidate()
+        for item_id in self.enlarge_view.grid.order:       # per card: with / without the frame
+            self._rethumb_enlargement(item_id)
 
     def _refresh_preview(self) -> None:
         """Frame / size / enhancer / sliders changed → re-render every card (debounced)."""
@@ -813,8 +832,10 @@ class MainWindow(QMainWindow):
         try:
             if enlarge:
                 ev = self.enlarge_view
-                img = render_magnet(item.path, ev.size_key(), None, make_enhance_filter(self.settings),
-                                    border_px=ev.border_px())
+                card = ev.grid.cards.get(item_id)
+                frame, landscape = self._enlarge_frames() if card is not None and card.has_frame() else (None, None)
+                img = render_enlargement(item.path, ev.size_key(), frame, make_enhance_filter(self.settings),
+                                         landscape, ev.border_px(), self.size_box.currentData())
             else:
                 frame = self.frame_box.currentData()
                 img = render_magnet(item.path, self.size_box.currentData(), frame, make_enhance_filter(self.settings),
@@ -880,11 +901,12 @@ class MainWindow(QMainWindow):
         if on and item is not None and item_id not in ev.grid.cards:
             card = ev.grid.add_card(item_id, item.name)
             card.set_starred(True)
+            card.set_frame(ev.framed())
             card.set_copies(ev.start_copies())
             done = self._enlarge_printed.get(item_id)
             if done:
                 card.set_badge(f"הודפס ×{done}", ThemeColors.ACCENT_MINT)
-            self.enlarge_thumbs.request(item_id, item.path, self._enlarge_params())
+            self.enlarge_thumbs.request(item_id, item.path, self._enlarge_params(item_id))
         elif not on and item_id in ev.grid.cards:
             ev.grid.remove_card(item_id)
         self._update_summary()
@@ -904,6 +926,15 @@ class MainWindow(QMainWindow):
 
     def _on_enlarge_border(self, px: int) -> None:
         self.settings["enlarge_border_px"] = int(px)
+        self._refresh_preview()
+
+    def _on_enlarge_frame_mode(self, on: bool) -> None:
+        """"מסגרת" in the enlargements bar: all cards (and new ones) with / without the magnet frame."""
+        self.settings["enlarge_framed"] = bool(on)
+        for card in self.enlarge_view.grid.cards.values():
+            card.set_frame(on)
+        if on and not any(self._enlarge_frames()):
+            self.toast.show_message("לא נבחרה מסגרת במסך המגנטים – בחרו מסגרת שם", "info")
         self._refresh_preview()
 
     def _on_enlarge_start(self, n: int) -> None:
@@ -1249,19 +1280,25 @@ class MainWindow(QMainWindow):
                   view: str = "magnets") -> PrintJob:
         photos = [photo_path] if isinstance(photo_path, str) else list(photo_path)
         if view == "enlarge":
-            # enlargements: bigger photo size, plain border, no magnet frame; not tracked as magnets
+            # enlargements: bigger photo size, with the magnet frame (per card) or a plain border;
+            # not tracked as magnets
             ev = self.enlarge_view
+            ids = tag.split(",") if tag else []
+            frame, landscape = self._enlarge_frames()
             return PrintJob(
                 mode=PrintMode(self.mode_box.currentData()),
                 printer_name=self.printer_box.currentText() or DRY_RUN_PRINTER,
                 photo_paths=photos, magnet_size=ev.size_key(), border_px=ev.border_px(),
+                frame_path=frame, frame_landscape_path=landscape,
                 photo_filter=make_enhance_filter(self.settings),
                 copies=copies if isinstance(copies, int) else 1,
                 photo_copies=[] if isinstance(copies, int) else list(copies),
                 out_dir=paths.resolve_output_dir(self.settings.get("output_folder")),
                 job_name=f"MagnetStudio – הגדלות ({len(photos)})",
                 layout_opts=self._layout_opts("enlarge"), kind="enlarge",
-                meta={"ids": tag.split(",") if tag else []})
+                meta={"ids": ids, "frame_size": self.size_box.currentData(),
+                      "framed": [bool(ev.grid.cards[i].has_frame()) if i in ev.grid.cards else False
+                                 for i in ids]})
         frame = self.frame_box.currentData()
         return PrintJob(
             mode=PrintMode(self.mode_box.currentData()),

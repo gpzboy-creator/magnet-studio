@@ -118,6 +118,74 @@ def render_magnet_preview(photo_path: str | Path, size_key: str, frame_path: str
     return out
 
 
+def _oriented(size_key: str, photo: Image.Image) -> tuple[int, int]:
+    """A print size turned to the photo's orientation (the rule fit_to_size uses)."""
+    w, h = get_size(size_key).size_px
+    if (photo.width > photo.height) != (w > h) and w != h:
+        w, h = h, w
+    return w, h
+
+
+def _enlargement(photo: Image.Image, size_key: str, frame_path=None, photo_filter: PhotoFilter | None = None,
+                 frame_landscape=None, border_px: int = 0, frame_size: str = "7.5x10") -> Image.Image:
+    """An enlargement: no frame → the photo with a plain border (render_magnet with border_px).
+    With a frame → the framed magnet scaled up as a whole – same proportions as the magnet (frame_size),
+    never stretched – centred on a white print of size_key. 15x20 has the 7.5x10 proportions and is
+    filled exactly; 10x15 / 13x18 keep small white margins. border_px = the minimum white margin."""
+    if not (frame_path or frame_landscape):
+        fitted, border = _fit_photo(photo, size_key, border_px)
+        if photo_filter:
+            fitted = photo_filter(fitted)
+        return add_border(fitted, border) if border else _with_dpi(fitted)
+    W, H = _oriented(size_key, photo)
+    b = max(0, min(int(border_px), min(W, H) // 4))
+    if is_template(frame_path):
+        from magnetstudio.core.templates import compose_auto, load_frame
+        magnet = compose_auto(load_frame(frame_path), [photo], photo_filter=photo_filter).convert("RGB")
+        mw, mh = magnet.size
+    else:
+        magnet = None
+        mw, mh = _oriented(frame_size, photo)
+    scale = min((W - 2 * b) / mw, (H - 2 * b) / mh)
+    bw, bh = max(1, round(mw * scale)), max(1, round(mh * scale))
+    if magnet is not None:                    # template: rendered at its own size, scaled as one picture
+        magnet = magnet.resize((bw, bh), Image.Resampling.LANCZOS)
+    else:                                     # PNG: the photo at full resolution, the frame scaled with it
+        fitted = ImageOps.fit(photo, (bw, bh), method=Image.Resampling.LANCZOS)
+        if photo_filter:
+            fitted = photo_filter(fitted)
+        frame = frame_path
+        if frame_landscape and (fitted.width > fitted.height or not frame_path):
+            frame = frame_landscape
+        magnet = apply_frame(fitted, frame)
+    out = Image.new("RGB", (W, H), "white")
+    out.paste(magnet, ((W - bw) // 2, (H - bh) // 2))
+    return _with_dpi(out)
+
+
+def _with_dpi(img: Image.Image) -> Image.Image:
+    img.info["dpi"] = (DPI, DPI)
+    return img
+
+
+def render_enlargement(photo_path: str | Path, size_key: str, frame_path=None,
+                       photo_filter: PhotoFilter | None = None, frame_landscape=None, border_px: int = 0,
+                       frame_size: str = "7.5x10") -> Image.Image:
+    return _enlargement(load_image(photo_path), size_key, frame_path, photo_filter, frame_landscape,
+                        border_px, frame_size)
+
+
+def render_enlargement_preview(photo_path: str | Path, size_key: str, frame_path=None,
+                               photo_filter: PhotoFilter | None = None, frame_landscape=None, border_px: int = 0,
+                               frame_size: str = "7.5x10", max_side: int = 420) -> Image.Image:
+    with Image.open(photo_path) as im:
+        im.draft("RGB", (1400, 1400))
+        photo = ImageOps.exif_transpose(im).convert("RGB")
+    out = _enlargement(photo, size_key, frame_path, photo_filter, frame_landscape, border_px, frame_size)
+    out.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    return out
+
+
 def adjust(img: Image.Image, exposure: float = 0, contrast: float = 0, sharpness: float = 0) -> Image.Image:
     """Global sliders (−100…100): exposure (brightness), contrast, sharpness. 0 = unchanged."""
     from PIL import ImageEnhance

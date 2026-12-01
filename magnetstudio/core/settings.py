@@ -42,6 +42,7 @@ DEFAULTS = {
     "gamma": 1.0,                # printer colour management (applied to the finished pages)
     "gamma_remember": False,     # "remember my choice" – otherwise Gamma starts at 1.00
     "enlarge_size": "10x15",     # enlargements screen (starred photos, printed bigger, no frame)
+    "enlarge_framed": False,     # enlargements with the magnet frame (default for new ones; per card too)
     "enlarge_border_px": 0,      # plain white border ("frame thickness"), px at 300 DPI
     "enlarge_start_copies": 1,   # copies a newly starred photo gets (1 / 0)
     "enlarge_rows": 0,           # 0 = best fit for the enlargement size on the paper

@@ -124,7 +124,6 @@ class PrintJob:
     def render_with_owners(self, progress=None) -> tuple[list[Image.Image], list[str]]:
         """Every magnet to print and the card id it belongs to (tag "id1,id2,…" ↔ photo_paths).
         Each photo is rendered once; its copies are the same image object, so they sit side by side."""
-        from magnetstudio.core.framer import render_magnet
         # enlargement jobs carry their card ids in meta (no tag → the print queue leaves the magnet cards alone)
         ids = list(self.meta.get("ids") or (self.tag.split(",") if self.tag else []))
         imgs, owners = [], []
@@ -132,13 +131,25 @@ class PrintJob:
         for i, p in enumerate(self.photo_paths):
             n = self._copies_for(i)
             if n:
-                magnet = render_magnet(p, self.magnet_size, self.frame_path, self.photo_filter,
-                                       frame_landscape=self.frame_landscape_path, border_px=self.border_px)
+                magnet = self._render_one(i, p)
                 imgs += [magnet] * n
                 owners += [ids[i] if i < len(ids) else ""] * n
             if progress:
                 progress(i + 1, total)
         return imgs, owners
+
+    def _render_one(self, i: int, path) -> Image.Image:
+        """One finished print. Enlargements: meta["framed"][i] says whether photo i gets the magnet frame
+        (scaled up whole, see framer.render_enlargement) or a plain border."""
+        from magnetstudio.core.framer import render_enlargement, render_magnet
+        if self.kind == "enlarge":
+            framed = self.meta.get("framed") or []
+            on = i < len(framed) and bool(framed[i])
+            return render_enlargement(path, self.magnet_size, self.frame_path if on else None, self.photo_filter,
+                                      self.frame_landscape_path if on else None, self.border_px,
+                                      self.meta.get("frame_size") or "7.5x10")
+        return render_magnet(path, self.magnet_size, self.frame_path, self.photo_filter,
+                             frame_landscape=self.frame_landscape_path, border_px=self.border_px)
 
     def render_images(self) -> list[Image.Image]:
         if self.pages_ready:
@@ -154,7 +165,6 @@ class PrintJob:
         for i, p in enumerate(self.photo_paths):
             n = self._copies_for(i)
             if n:
-                magnet = render_magnet(p, self.magnet_size, self.frame_path, self.photo_filter,
-                                       frame_landscape=self.frame_landscape_path, border_px=self.border_px)
+                magnet = self._render_one(i, p)
                 out += [magnet] * n
         return out

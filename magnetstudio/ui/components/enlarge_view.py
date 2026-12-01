@@ -1,5 +1,6 @@
 """Enlargements screen ("הגדלות", like MagnetOti): the photos starred ☆ in the main grid, printed in a
-bigger photo size with a plain white border instead of the magnet frame, each with its own copies.
+bigger photo size, each with its own copies – with the magnet frame (the framed magnet scaled up whole)
+or without it (plain white margin). "מסגרת" sets all of them and new ones; each card can be flipped.
 
 Display only: the window owns which photos are starred and does the printing; this view reports the
 user's choices through signals. Uses the same print panel / preview as the magnets.
@@ -23,10 +24,12 @@ class EnlargeView(QWidget):
     size_changed = pyqtSignal(str)
     border_changed = pyqtSignal(int)
     start_changed = pyqtSignal(int)          # 1 / 0 – copies a newly starred photo gets
+    frame_mode_changed = pyqtSignal(bool)    # True = with the magnet frame (all cards + new ones)
     reset_requested = pyqtSignal()
     upload_clicked = pyqtSignal()
 
-    def __init__(self, size_key: str, border_px: int = 0, start_copies: int = 1, parent=None):
+    def __init__(self, size_key: str, border_px: int = 0, start_copies: int = 1, framed: bool = False,
+                 parent=None):
         super().__init__(parent)
         bar = QFrame()
         bar.setObjectName("EnlargeBar")
@@ -52,7 +55,16 @@ class EnlargeView(QWidget):
         self.border_box.setSingleStep(6)
         self.border_box.setSuffix(" px")
         self.border_box.setValue(int(border_px))
-        self.border_box.setToolTip("עובי השוליים הלבנים סביב התמונה (ב-300 DPI: 12 px ≈ 1 מ\"מ). 0 = בלי שוליים")
+        self.border_box.setToolTip("שוליים לבנים סביב ההגדלה (ב-300 DPI: 12 px ≈ 1 מ\"מ). 0 = בלי שוליים.\n"
+                                   "עם מסגרת: השוליים המינימליים סביב המגנט המוגדל")
+
+        self.frame_box = QComboBox()
+        self.frame_box.addItem("▢  בלי מסגרת", False)
+        self.frame_box.addItem("🖼  עם מסגרת המגנט", True)
+        self.frame_box.setCurrentIndex(1 if framed else 0)
+        self.frame_box.setToolTip("לכל ההגדלות (ולחדשות). בכל כרטיס אפשר להחליף בנפרד.\n"
+                                  "המסגרת היא זו שנבחרה במסך המגנטים; היא מוגדלת כולה, בלי עיוות")
+        self.frame_box.currentIndexChanged.connect(lambda *_: self.frame_mode_changed.emit(self.framed()))
         self.border_box.valueChanged.connect(self.border_changed)
 
         self.start_btn = QPushButton()
@@ -68,18 +80,19 @@ class EnlargeView(QWidget):
         self.reset_btn.setToolTip("מסיר את כל התמונות מרשימת ההגדלות (הכוכבים)")
         self.reset_btn.clicked.connect(self.reset_requested)
 
-        size_lbl, border_lbl = QLabel("גודל הגדלה:"), QLabel("עובי מסגרת:")
-        for lbl in (size_lbl, border_lbl):
+        size_lbl, frame_lbl, border_lbl = QLabel("גודל הגדלה:"), QLabel("מסגרת:"), QLabel("שוליים:")
+        for lbl in (size_lbl, frame_lbl, border_lbl):
             lbl.setObjectName("Dim")
         for w in (title, self.hint):
             bl.addWidget(w)
         bl.addStretch()
-        for w in (size_lbl, self.size_box, border_lbl, self.border_box, self.start_btn, self.reset_btn):
+        for w in (size_lbl, self.size_box, frame_lbl, self.frame_box, border_lbl, self.border_box,
+                  self.start_btn, self.reset_btn):
             bl.addWidget(w)
 
         self.grid = PhotoGrid(empty_icon="★", empty_title="אין עדיין הגדלות",
                               empty_sub="סמנו ☆ בכרטיסי התמונות במסך הראשי, או גררו לכאן תמונות להגדלה",
-                              upload_text="📂  העלאת תמונות להגדלה", footer=False)
+                              upload_text="📂  העלאת תמונות להגדלה", footer=False, frame_toggles=True)
         self.grid.upload_clicked.connect(self.upload_clicked)
 
         lay = QVBoxLayout(self)
@@ -95,6 +108,9 @@ class EnlargeView(QWidget):
 
     def border_px(self) -> int:
         return self.border_box.value()
+
+    def framed(self) -> bool:
+        return bool(self.frame_box.currentData())
 
     def start_copies(self) -> int:
         return 1 if self.start_btn.isChecked() else 0

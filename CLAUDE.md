@@ -79,7 +79,7 @@ magnetstudio/
     theme.py            ערכות בהירה/כהה (set_mode: auto/light/dark), ThemeColors, QSS, RTL גלובלי
     widgets.py          ltr(), make_thumb()
     components/photo_grid.py   PhotoGrid + PhotoCard (מגנט מוגמר, ☆, תג, − n +)
-    components/enlarge_view.py EnlargeView – מסך "הגדלות" (תמונות בכוכב: גודל, עובי מסגרת, התחל מ1/0, איפוס)
+    components/enlarge_view.py EnlargeView – מסך "הגדלות" (תמונות בכוכב: גודל, מסגרת כן/לא, שוליים, התחל מ1/0, איפוס)
     components/queue_panel.py  QueuePanel (התור החי, "⚡ תור חי") + QueueCardWidget + ReprintGuard
     print_preview.py    "בחר דפים…": תיבת סימון לכל דף, סמן/נקה הכל, הקלדת דפים (1,3,5-7), זום, סיכום, הדפסה / JPEG
     designer.py, frame_generator_dialog.py, settings_dialog.py, toast.py
@@ -103,6 +103,8 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
   המקדימה ול-JPEG. לא על התמונות הממוזערות. "זכור את הבחירה שלי" כבוי → מתחיל מ-1.00.
 - **הגדלות:** `PrintJob(kind="enlarge")` – בלי tag (לא נוגע בכרטיסי המגנטים בתור), מזהים ב-`meta["ids"]`,
   לא נספר במונה המגנטים (רק בדפים/עלות). גדלים: `sizes.ENLARGE_SIZES` (+ `PHOTO_SIZES` 10x15, 13x18).
+  הגדלה עם מסגרת (`meta["framed"][i]`): `framer.render_enlargement` מגדיל את המגנט הממוסגר כולו באותו יחס וממרכז על
+  דף לבן – לא למתוח מסגרת PNG ליחס אחר.
 - סדר עיבוד: טעינה → חיתוך לגודל הדפסה → שיפור (enhancer) → מסגרת/תבנית.
 - תבנית – שכבות: רקע → שכבות z<0 → חלונות תמונה (שקופים) → שכבות z≥0 → קרדיט צלם
   (תמיד עליון; מסובב ב-transpose מדויק, בלי resampling).
@@ -164,7 +166,7 @@ python packaging/build.py                               # → dist/MagnetStudio/
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-51 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+53 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -188,7 +190,7 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 תוקנה קריסה אפשרית בתמונות הממוזערות ב-Windows (QImage מ-ImageQt זמני).
 
 **הדפסה (1.12):** "🖨 הדפס" שולח את כל הדפים מיד · "☑ בחר דפים…" – תצוגה מקדימה עם תיבות סימון, סמן/נקה הכל,
-והקלדת דפים (1,3,5-7). 51 בדיקות.
+והקלדת דפים (1,3,5-7). הגדלות גם עם מסגרת המגנט (לכולן / לכל כרטיס). 53 בדיקות.
 
 **הבא בתור (הצעות):**
 0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
