@@ -91,3 +91,30 @@ jobs:
         with:
           name: fribidi-${{ matrix.out }}
           path: out/
+
+  commit:
+    # puts the verified binaries into the repo (assets/libs) – no manual download needed
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Place and commit
+        run: |
+          mkdir -p magnetstudio/assets/libs/windows-x64 magnetstudio/assets/libs/macos-arm64 magnetstudio/assets/libs/licenses
+          cp artifacts/fribidi-windows-x64/fribidi-0.dll magnetstudio/assets/libs/windows-x64/
+          cp artifacts/fribidi-macos-arm64/libfribidi.dylib magnetstudio/assets/libs/macos-arm64/
+          cp artifacts/fribidi-windows-x64/FRIBIDI-COPYING.txt magnetstudio/assets/libs/licenses/
+          cp artifacts/fribidi-windows-x64/FRIBIDI-VERSION.txt magnetstudio/assets/libs/licenses/
+          ls -laR magnetstudio/assets/libs
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add magnetstudio/assets/libs
+          if git diff --cached --quiet; then echo "unchanged"; exit 0; fi
+          git commit -m "Vendor FriBiDi ${FRIBIDI_VERSION} (Windows x64, macOS arm64) for Hebrew nikud via Pillow raqm"
+          git pull --rebase origin main
+          git push origin HEAD:main
