@@ -47,10 +47,11 @@ def log_text() -> str:
 
 
 def run_child(code: str, timeout=60) -> subprocess.CompletedProcess:
+    # UTF-8 both ways: on Windows the child's stdout is cp1252 and printing Hebrew there fails silently
     env = dict(os.environ, PYTHONPATH=str(ROOT), MAGNETSTUDIO_LOG_DIR=str(HOME / "child_logs"),
-               MAGNETSTUDIO_SETTINGS=str(HOME / "child_settings.json"))
+               MAGNETSTUDIO_SETTINGS=str(HOME / "child_settings.json"), PYTHONIOENCODING="utf-8")
     return subprocess.run([sys.executable, "-c", textwrap.dedent(code)], cwd=ROOT, env=env,
-                          capture_output=True, text=True, timeout=timeout)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def _run() -> int:

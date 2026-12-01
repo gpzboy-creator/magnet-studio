@@ -49,7 +49,8 @@ launcher/               MagnetStudio.bat / .command – מפעיל שמוריד 
 .devcontainer/          Codespaces: התוכנה בענן בלשונית דפדפן (live.py, setup.sh, start.sh, LIVE.md)
 packaging/              magnetstudio.spec + build.py (PyInstaller) + launcher.py + ensure_env.py
 magnetstudio/
-  __init__.py           __version__
+  __init__.py           __version__ + טעינת FriBiDi (לפני Pillow)
+  _native.py            FriBiDi מצורף → libraqm של Pillow פעיל ב-Windows/Mac (ניקוד עברי במקום הנכון)
   __main__.py / app.py  נקודת כניסה: לוג, hooks, מיגרציה, keychain, גופנים, theme, חלון, SIGINT/SIGTERM
   paths.py              כל מיקום קובץ: משאבים מצורפים (לקריאה) מול תיקיות משתמש (platformdirs)
   core/                 Python טהור – בלי Qt
@@ -82,7 +83,8 @@ magnetstudio/
     components/queue_panel.py  QueuePanel (התור החי, "⚡ תור חי") + QueueCardWidget + ReprintGuard
     print_preview.py    תצוגה מקדימה להדפסה: בחירת דפים, טווח, זום, סיכום, הדפסה / JPEG
     designer.py, frame_generator_dialog.py, settings_dialog.py, toast.py
-  assets/               לקריאה בלבד: fonts/, templates/ (sample_*), ui/ (SVG)
+  assets/               לקריאה בלבד: fonts/, templates/ (sample_*), ui/ (SVG),
+                        libs/ (FriBiDi 1.0.16, LGPL – נבנה ב-.github/workflows/fribidi.yml; לא לערוך ידנית)
 tests/                  pytest; conftest מבודד (תיקיית בית זמנית + keyring בזיכרון)
 ```
 
@@ -111,7 +113,9 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
 - **PIL → Qt רק דרך `widgets.pil_to_pixmap` / `thumbnails.to_qimage`.** לא `ImageQt` – Qt עלול להצביע על זיכרון
   ששוחרר (קריסת access violation ב-Windows).
 - טקסט: גודל בפיקסלים של הקנבס. העורך מציג טקסט ברינדור Pillow עצמו – WYSIWYG.
-- עברית: libraqm אם קיים ב-Pillow, אחרת python-bidi.
+- עברית: libraqm של Pillow (ב-Windows/Mac בזכות FriBiDi המצורף – `_native.enable_raqm()` רץ ב-`magnetstudio/__init__`
+  לפני כל ייבוא של PIL.ImageFont), אחרת python-bidi. הלוג בהפעלה כותב "Hebrew shaping: raqm/basic".
+  לעדכון FriBiDi: להריץ את ה-workflow "FriBiDi binaries" (בונה, מאמת מול Pillow ומכניס ל-assets/libs).
 - כל גישה לגופנים דרך `core/fonts.py` (`get_font`, `resolve_font_path`) – לא `ImageFont.truetype` ישירות.
   רישום ל-Qt: `services/fonts_qt.register_qt_fonts()`.
 - `render_text_layer` מרפד לפי גבולות הדיו האמיתיים ומחזיר `info["offset"]`; מי שממקם טקסט חייב
@@ -186,9 +190,8 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 **הבא בתור (הצעות):**
 0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
    10x15 (2 בדף). לבדוק ש-Gamma באמת מתקן את ההדפסה מול MagnetOti (אותו ערך → אותה תוצאה?).
-1. **ניקוד עברי נחתך ב-Windows וב-Mac** (CI: 0.2–1% דיו + יישור לימין; ב-Linux תקין) – כנראה libraqm/python-bidi
-   שונים מ-Linux. + `test_persistence` ב-Windows: טוסט שגיאה לא מופיע. (CI כבר לא קורס ולא נתקע – 1.12.)
-   (`test_fonts` כבר לא נתקע על דיאלוג – גופן "תורם" גם ל-Windows/Mac; ייתכן שעדיין נכשל ב-Windows בגלל הניקוד.)
+1. ~~ניקוד עברי ב-Windows/Mac~~ – תוקן 1.12: הסיבה הייתה ש-libraqm של Pillow כבוי בלי FriBiDi (הניקוד זז, לא נחתך).
+   FriBiDi מצורף ונטען לפני Pillow. אם ה-CI ירוק בשלוש המערכות – להפוך את הבדיקות לחוסמות (סעיף 4).
 2. לפתוח את התצוגה החיה ב-Codespaces בפעם הראשונה ולוודא שעולה (setup.sh לא נבדק ב-Codespaces אמיתי; הקלדה בעברית ב-noVNC).
    אחר כך: להריץ על Windows/Mac אמיתי ולבדוק עם מדפסת אמיתית באירוע ניסיון.
 3. אייקון לאפליקציה (`.ico` / `.icns`) + חתימה (macOS notarization) + installer (Inno Setup / DMG).

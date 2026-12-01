@@ -99,6 +99,9 @@ def main() -> int:
     mode = theme.set_mode(settings.get("theme_mode", "auto"), app)
     theme.apply_theme(app)  # after fonts, so the UI font (Heebo) is available
     log.info("Settings: %s | data: %s | theme: %s", settings_path(), paths.data_dir(), mode)
+    from magnetstudio import _native
+    from magnetstudio.core.fonts import HAS_RAQM
+    log.info("Hebrew shaping: %s (%s)", "raqm" if HAS_RAQM else "basic + python-bidi", _native.STATUS)
     from magnetstudio.ui.main_window import MainWindow
     window = MainWindow(settings)
     if os.environ.get("MAGNETSTUDIO_START_MAXIMIZED"):   # live preview in the browser (.devcontainer)

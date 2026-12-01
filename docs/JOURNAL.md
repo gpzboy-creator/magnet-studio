@@ -8,6 +8,17 @@
 
 ## רשומות (החדשה ראשונה)
 
+### 1.12.2026 (המשך 2) – ניקוד עברי ב-Windows/Mac: FriBiDi מצורף
+**הבעיה:** ב-CI של Windows ו-Mac בדיקת הגופנים הראתה "0.2–1% דיו אבד" בניקוד. שחזור ב-Linux עם פריסה בסיסית נתן
+**בדיוק** אותם מספרים – כלומר לא חיתוך: ב-Windows/Mac ה-libraqm שבתוך Pillow כבוי כי אין FriBiDi במחשב, ו-Pillow
+עובר לפריסה בסיסית + python-bidi. בצילום השוואה רואים שזה אמיתי: נקודות (שורוק בו', דגש) זזות.
+**הפתרון:** workflow חדש `fribidi.yml` בונה FriBiDi 1.0.16 מהמקור (Windows: MSVC עם CRT סטטי – תלוי רק ב-KERNEL32;
+Mac arm64: macOS 11+, install name `libfribidi.dylib`), מאמת ש-Pillow מדווח raqm, ומכניס ל-`assets/libs/` (+ רישיון LGPL).
+`magnetstudio/_native.py` טוען את הספרייה ב-`__init__` של החבילה, לפני Pillow – וכך החיפוש של Pillow ("fribidi-0" /
+"libfribidi.dylib") מוצא אותה. נכלל אוטומטית ב-build (assets) ובהרצה מהריפו. בדיקה חדשה `test_native` (raqm חייב
+להיות פעיל ב-Windows/Mac). גם: `test_persistence` – ה-stdout של תהליך-בן ב-Windows הוא cp1252, עברית לא הודפסה.
+**פתוח:** Mac עם מעבד Intel – אין FriBiDi מצורף (נשאר basic). אם ה-CI ירוק – להפוך את הבדיקות לחוסמות.
+
 ### 1.12.2026 (המשך) – מ-MagnetOti: מסך הגדלות, Gamma, מאפייני מדפסת
 **רקע:** שחר: "בצע – דברים מ-MagnetOti שדחינו". לפי הצפייה ב-25.11 (REFERENCE-MAGNETOTI.md › סעיפים 5, 9, 1).
 **נעשה:**
