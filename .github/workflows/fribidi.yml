@@ -40,14 +40,15 @@ jobs:
           mv "fribidi-${FRIBIDI_VERSION}" src
       - name: Build (Windows – MSVC, static CRT → no extra DLLs)
         if: runner.os == 'Windows'
-        shell: bash
+        shell: pwsh     # not Git bash: its GNU link.exe shadows the MSVC linker
         run: |
           cd src
-          meson setup build --buildtype=release -Ddocs=false -Dbin=false -Dtests=false \
+          meson setup build --buildtype=release -Ddocs=false -Dbin=false -Dtests=false `
             -Ddefault_library=shared -Db_vscrt=mt
           ninja -C build
-          mkdir -p ../out
-          cp build/lib/fribidi-0.dll ../out/
+          New-Item -ItemType Directory -Force ../out | Out-Null
+          Get-ChildItem -Recurse build -Filter *.dll | Select-Object FullName
+          Copy-Item (Get-ChildItem -Recurse build -Filter "*fribidi*.dll" | Select-Object -First 1).FullName ../out/fribidi-0.dll
       - name: Build (macOS – runs on macOS 11+)
         if: runner.os == 'macOS'
         shell: bash
