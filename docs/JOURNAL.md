@@ -26,6 +26,9 @@
 - **תיקון קריסה (נמצא ב-CI של Windows):** `QImage(ImageQt(img)).copy()` בתמונות הממוזערות קרא זיכרון שכבר שוחרר
   (ה-ImageQt הזמני נמחק לפני ה-copy). עם שני תהליכוני רינדור (מגנטים + הגדלות) זה הפך ל-access violation.
   עכשיו `thumbnails.to_qimage` (בתים מוחזקים עד אחרי ההעתקה) + בדיקת רגרסיה. סף הזמן ב-`test_ai_enhancer` הוקל ב-CI בלבד.
+- **CI – בדיקות לא נתקעות יותר:** (1) מדפסת ברירת המחדל של מכונת Windows ("Microsoft Print to PDF") פתחה דיאלוג שמירה
+  ותקעה את ההדפסה – `MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` בכל בדיקה (רק PDF). (2) `test_fonts` פתח דיאלוג בחירת קובץ
+  כי גופן ה"תורם" (FreeSerif/DejaVu) לא קיים ב-Windows/Mac – נוספו Georgia / Times New Roman / Arial.
 **אומת:** 48 בדיקות (חדשות: Gamma על פיקסלים ודפים, גדלי הגדלה + שוליים, פקודת Properties, זרימת הגדלות מלאה,
 זכירת Gamma, כפתור Properties). צילומים: `screenshots/21_main_stars_gamma.png`, `22_enlargements.png`, `23_panel_gamma.png`.
 **פתוח:** לבדוק ב-Windows אמיתי ש-printui /e פותח את חלון ה-CP-D80DW ושההגדרות שם נקלטות בהדפסה מ-Qt ·

@@ -157,9 +157,14 @@ def _run() -> int:
     tmp = fonts.user_fonts_dir()
     try:
         fonts.refresh_fonts()
-        donor = next((p for fam in ("FreeSerif", "DejaVu Serif", "Liberation Serif")
-                      if (p := (fonts.font_index().get(fam) or {}).get("Regular"))), None)
+        # a non-bundled system font per OS (Linux / Windows + macOS); never None → no file dialog in CI
+        donor = next((p for fam in ("FreeSerif", "DejaVu Serif", "Liberation Serif", "Georgia",
+                                    "Times New Roman", "Arial", "Verdana")
+                      if (p := (fonts.font_index().get(fam) or {}).get("Regular"))
+                      and Path(p).suffix.lower() in (".ttf", ".otf")), None)
         check(donor is not None, f"donor font for the test: {Path(donor).name if donor else None}")
+        if donor is None:
+            raise RuntimeError("no donor font on this machine – skipping the add-font checks")
         from magnetstudio.ui.designer import FontPicker, TemplateDesigner
         d = TemplateDesigner(profile="7.5x10")
         d.add_text()
