@@ -95,6 +95,7 @@ class TextLayer:
     stroke_width: int = 0
     stroke_color: str = "#FFFFFFFF"
     z: int = 10
+    role: str = ""           # "date" = the event date line (replaced by the event date when printing)
     id: str = field(default_factory=_new_id)
 
 
@@ -196,6 +197,44 @@ def photo_orientation(img_or_size) -> str:
     """'landscape' if wider than tall, else 'portrait' (square → portrait)."""
     w, h = img_or_size.size if hasattr(img_or_size, "size") else img_or_size
     return LANDSCAPE if w > h else PORTRAIT
+
+
+# ============================================================== event date
+# A frame from last week's event carries last week's date. The window asks for the event date before a
+# frame is applied, and the date line of a template is replaced by it when rendering.
+
+DATE_RE = re.compile(r"^\s*\d{1,2}\s*[./\-]\s*\d{1,2}\s*[./\-]\s*(\d{2}|\d{4})\s*$")
+
+
+def is_date_layer(layer: "TextLayer") -> bool:
+    """The date line: marked role="date" (generator), or – older templates – text that is a date."""
+    return layer.role == "date" or bool(DATE_RE.match(layer.text or ""))
+
+
+def _variants(frame: "Template | TemplatePair") -> list[Template]:
+    return list(frame.variants.values()) if isinstance(frame, TemplatePair) else [frame]
+
+
+def template_date(frame: "Template | TemplatePair") -> str | None:
+    """The date printed by this frame, or None if it has no date line."""
+    for t in _variants(frame):
+        for layer in t.texts:
+            if is_date_layer(layer):
+                return layer.text
+    return None
+
+
+def with_event_date(frame: "Template | TemplatePair", date: str) -> "Template | TemplatePair":
+    """A copy of the frame whose date line(s) show `date` (the loaded frame is not changed)."""
+    import copy
+    if not date or template_date(frame) is None:
+        return frame
+    out = copy.deepcopy(frame)
+    for t in _variants(out):
+        for layer in t.texts:
+            if is_date_layer(layer):
+                layer.text = date
+    return out
 
 
 def pick_variant(frame: "Template | TemplatePair", photo) -> Template:

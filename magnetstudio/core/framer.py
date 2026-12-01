@@ -28,6 +28,13 @@ def is_template(frame_path: str | Path | None) -> bool:
     return bool(frame_path) and Path(frame_path).suffix.lower() == ".json"
 
 
+def _load_template(frame_path, event_date: str | None):
+    """The JSON frame – with the event date on its date line when one is given."""
+    from magnetstudio.core.templates import load_frame, with_event_date
+    frame = load_frame(frame_path)
+    return with_event_date(frame, event_date) if event_date else frame
+
+
 def _fit_photo(photo: Image.Image, size_key: str, border_px: int = 0) -> tuple[Image.Image, int]:
     """Crop/resize to the print size. With a border (enlargements) the photo is fitted to the inner
     area; the caller pads it back with `add_border` after the filter ran. → (photo, border actually used)."""
@@ -66,7 +73,7 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
                   frame_path: str | Path | None = None,
                   photo_filter: PhotoFilter | None = None,
                   frame_landscape: str | Path | None = None,
-                  border_px: int = 0) -> Image.Image:
+                  border_px: int = 0, event_date: str | None = None) -> Image.Image:
     """Photo(s) → finished magnet.
 
     Order: load → fit/crop to print size → photo_filter (enhancer) → frame on top.
@@ -80,8 +87,8 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
     paths = [photo_paths] if isinstance(photo_paths, (str, Path)) else list(photo_paths)
     if is_template(frame_path):
         # a portrait/landscape pair picks the variant matching the photo (after EXIF rotation)
-        from magnetstudio.core.templates import compose_auto, load_frame
-        return compose_auto(load_frame(frame_path), [load_image(p) for p in paths],
+        from magnetstudio.core.templates import compose_auto
+        return compose_auto(_load_template(frame_path, event_date), [load_image(p) for p in paths],
                             photo_filter=photo_filter)
     photo, border = _fit_photo(load_image(paths[0]), size_key, 0 if frame_path or frame_landscape else border_px)
     if photo_filter:
@@ -96,7 +103,7 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
 
 def render_magnet_preview(photo_path: str | Path, size_key: str, frame_path: str | Path | None = None,
                           photo_filter: PhotoFilter | None = None, frame_landscape: str | Path | None = None,
-                          max_side: int = 420, border_px: int = 0) -> Image.Image:
+                          max_side: int = 420, border_px: int = 0, event_date: str | None = None) -> Image.Image:
     """A small finished-magnet image for the photo grid – same pipeline as printing, but the photo
     is decoded at reduced size (JPEG draft mode), so 50+ thumbnails render in seconds."""
     from PIL import ImageOps
@@ -104,8 +111,8 @@ def render_magnet_preview(photo_path: str | Path, size_key: str, frame_path: str
         im.draft("RGB", (1400, 1400))           # JPEG: decode at 1/2, 1/4 … – much faster
         photo = ImageOps.exif_transpose(im).convert("RGB")
     if is_template(frame_path):
-        from magnetstudio.core.templates import compose_auto, load_frame
-        out = compose_auto(load_frame(frame_path), [photo], photo_filter=photo_filter)
+        from magnetstudio.core.templates import compose_auto
+        out = compose_auto(_load_template(frame_path, event_date), [photo], photo_filter=photo_filter)
     else:
         photo, border = _fit_photo(photo, size_key, 0 if frame_path or frame_landscape else border_px)
         if photo_filter:
@@ -127,7 +134,8 @@ def _oriented(size_key: str, photo: Image.Image) -> tuple[int, int]:
 
 
 def _enlargement(photo: Image.Image, size_key: str, frame_path=None, photo_filter: PhotoFilter | None = None,
-                 frame_landscape=None, border_px: int = 0, frame_size: str = "7.5x10") -> Image.Image:
+                 frame_landscape=None, border_px: int = 0, frame_size: str = "7.5x10",
+                 event_date: str | None = None) -> Image.Image:
     """An enlargement: no frame → the photo with a plain border (render_magnet with border_px).
     With a frame → the framed magnet scaled up as a whole – same proportions as the magnet (frame_size),
     never stretched – centred on a white print of size_key. 15x20 has the 7.5x10 proportions and is
@@ -140,8 +148,9 @@ def _enlargement(photo: Image.Image, size_key: str, frame_path=None, photo_filte
     W, H = _oriented(size_key, photo)
     b = max(0, min(int(border_px), min(W, H) // 4))
     if is_template(frame_path):
-        from magnetstudio.core.templates import compose_auto, load_frame
-        magnet = compose_auto(load_frame(frame_path), [photo], photo_filter=photo_filter).convert("RGB")
+        from magnetstudio.core.templates import compose_auto
+        magnet = compose_auto(_load_template(frame_path, event_date), [photo],
+                              photo_filter=photo_filter).convert("RGB")
         mw, mh = magnet.size
     else:
         magnet = None
@@ -170,18 +179,20 @@ def _with_dpi(img: Image.Image) -> Image.Image:
 
 def render_enlargement(photo_path: str | Path, size_key: str, frame_path=None,
                        photo_filter: PhotoFilter | None = None, frame_landscape=None, border_px: int = 0,
-                       frame_size: str = "7.5x10") -> Image.Image:
+                       frame_size: str = "7.5x10", event_date: str | None = None) -> Image.Image:
     return _enlargement(load_image(photo_path), size_key, frame_path, photo_filter, frame_landscape,
-                        border_px, frame_size)
+                        border_px, frame_size, event_date)
 
 
 def render_enlargement_preview(photo_path: str | Path, size_key: str, frame_path=None,
                                photo_filter: PhotoFilter | None = None, frame_landscape=None, border_px: int = 0,
-                               frame_size: str = "7.5x10", max_side: int = 420) -> Image.Image:
+                               frame_size: str = "7.5x10", max_side: int = 420,
+                               event_date: str | None = None) -> Image.Image:
     with Image.open(photo_path) as im:
         im.draft("RGB", (1400, 1400))
         photo = ImageOps.exif_transpose(im).convert("RGB")
-    out = _enlargement(photo, size_key, frame_path, photo_filter, frame_landscape, border_px, frame_size)
+    out = _enlargement(photo, size_key, frame_path, photo_filter, frame_landscape, border_px, frame_size,
+                       event_date)
     out.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     return out
 

@@ -40,6 +40,7 @@ class ThumbParams:
     max_side: int = 420
     border_px: int = 0          # enlargements: plain border instead of a frame
     enlarge_frame_size: str = ""  # enlargements: magnet size of the frame (set → render_enlargement_preview)
+    event_date: str = ""          # on the date line of JSON frames
 
 
 # Running renderers are kept alive here: Qt aborts the process if a QThread object is destroyed while
@@ -105,10 +106,12 @@ class ThumbnailRenderer(QThread):
                 if params.enlarge_frame_size:
                     img = render_enlargement_preview(path, params.size_key, params.frame_path, params.photo_filter,
                                                      params.frame_landscape, params.border_px,
-                                                     params.enlarge_frame_size, params.max_side)
+                                                     params.enlarge_frame_size, params.max_side,
+                                                     params.event_date or None)
                 else:
                     img = render_magnet_preview(path, params.size_key, params.frame_path, params.photo_filter,
-                                                params.frame_landscape, params.max_side, params.border_px)
+                                                params.frame_landscape, params.max_side, params.border_px,
+                                                params.event_date or None)
                 self.ready.emit(item_id, gen, to_qimage(img))
             except Exception as e:  # noqa: BLE001 – a bad file must not stop the other thumbnails
                 log.warning("Thumbnail failed for %s: %s", path, e)

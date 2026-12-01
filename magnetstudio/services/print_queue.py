@@ -56,7 +56,8 @@ class QueueItem:
     path: str
     source: str = "manual"            # manual | hot | drop
     stage: Stage = Stage.INCOMING
-    copies_printed: int = 0           # magnets printed from this photo, all jobs
+    copies_printed: int = 0           # magnets printed from this photo, all jobs (this session)
+    printed_before: int = 0           # magnets printed in earlier sessions (core/print_history)
     jobs_open: int = 0                # jobs queued or running for this photo
     error: str = ""
     added: float = field(default_factory=time.time)
@@ -65,6 +66,10 @@ class QueueItem:
     @property
     def in_flight(self) -> bool:
         return self.jobs_open > 0 or self.stage.busy
+
+    @property
+    def ever_printed(self) -> int:
+        return self.copies_printed + self.printed_before
 
     @property
     def name(self) -> str:
@@ -118,6 +123,11 @@ class PrintQueueController(QObject):
         return [i for i in (self.items.get(t) for t in job.tag.split(",")) if i is not None]
 
     @staticmethod
+    def copies_in(job: PrintJob, item: QueueItem) -> int:
+        """Magnets of `item` this job prints."""
+        return PrintQueueController._copies_in(job, item)
+
+    @staticmethod
     def _copies_in(job: PrintJob, item: QueueItem) -> int:
         ids = job.tag.split(",")
         if job.photo_copies and item.id in ids:
@@ -151,9 +161,25 @@ class PrintQueueController(QObject):
             return False
         return self.submit(self.job_factory(item, max(1, int(copies))))
 
-    def submit(self, job: PrintJob) -> bool:
-        """Queue a job; jobs run one at a time in a worker thread."""
+    def in_flight_ids(self, kind: str | None = None) -> set[str]:
+        """Card ids in a job that is waiting or printing (any kind, or only "magnet" / "enlarge")."""
+        out: set[str] = set()
+        for job in ([self.active_job] if self.active_job is not None else []) + list(self.jobs):
+            if kind is None or job.kind == kind:
+                out.update(t for t in (job.meta.get("ids") or job.tag.split(",")) if t)
+        return out
+
+    def submit(self, job: PrintJob, *, allow_duplicate: bool = True) -> bool:
+        """Queue a job; jobs run one at a time in a worker thread.
+        allow_duplicate=False refuses a job whose photos are already waiting / printing in a job of the
+        same kind – the same pages must not go out twice in one print cycle."""
         items = self.items_of(job)
+        if not allow_duplicate:
+            ids = {t for t in (job.meta.get("ids") or job.tag.split(",")) if t}
+            dup = ids & self.in_flight_ids(job.kind)
+            if dup:
+                log.warning("Refused: %d photo(s) of this job are already in the print queue", len(dup))
+                return False
         if not self._printer_check(job.printer_name):
             msg = f"המדפסת '{job.printer_name}' לא זמינה"
             log.error("Printer unavailable: %r (job %s)", job.printer_name, job.tag or "-")

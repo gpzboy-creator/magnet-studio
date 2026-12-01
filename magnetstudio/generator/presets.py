@@ -62,7 +62,8 @@ def build_preset_template(prompt: str, profile: str = "7.5x10", slot_count: int 
 
     family = _pick_family(SERIF_HE if info.style in ("classic", "moroccan") else SANS_HE)
     texts = [TextLayer(text=s, font_size=max(14, round(W * frac)), bold=bold, color=text_color,
-                       align="center", font_family=family, z=10) for s, frac, bold in lines]
+                       align="center", font_family=family, z=10,
+                       role="date" if info.date and s == info.date else "") for s, frac, bold in lines]
     y0 = max(s.y + s.h for s in slots) + round(m * 0.8)
     stack_texts(texts, m, y0, H - m, W - 2 * m, gap=round(m * 0.25))
 
@@ -106,6 +107,8 @@ def build_israeli_template(info: EventInfo, profile: str = "7.5x10", orientation
     t_title = mk(title, names_size, name_fam, st.name_color, True) if title else None
     t_event = mk(info.event, date_size, date_fam, st.date_color) if (title and info.event and info.event != title) else None
     t_date = mk(info.date, date_size, date_fam, st.date_color) if info.date else None
+    if t_date is not None:
+        t_date.role = "date"          # replaced by the event date when printing
 
     names_line_h = lambda: text_height(t_a or t_b or t_title) if (t_a or t_b or t_title) else 0  # noqa: E731
     gap_v = round(m * 0.25)

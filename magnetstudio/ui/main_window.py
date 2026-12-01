@@ -30,6 +30,7 @@ from magnetstudio.core.layout import auto_grid, plan_grid
 from magnetstudio.core.settings import save_settings
 from magnetstudio.core.sizes import DEFAULT_ENLARGE_SIZE, ENLARGE_SIZES, MAGNET_SIZES, PAPER_SIZES, get_size
 from magnetstudio.core.templates import load_template
+from magnetstudio.core.print_history import PrintHistory
 from magnetstudio.core.watcher import FolderWatcher
 from magnetstudio.services.print_queue import PrintQueueController, QueueItem, Stage
 from magnetstudio.services.page_builder import PageBuilder
@@ -38,6 +39,7 @@ from magnetstudio.services.printer import (DRY_RUN_PRINTER, PrintJob, PrintMode,
                                           printer_properties_command)
 from magnetstudio.services.thumbnails import ThumbnailRenderer, ThumbParams
 from magnetstudio.ui.components.enlarge_view import EnlargeView
+from magnetstudio.ui.event_date_dialog import EventDateDialog
 from magnetstudio.ui.components.photo_grid import PhotoGrid
 from magnetstudio.ui.components.print_panel import CONTROLS as PRINT_PANEL_CONTROLS
 from magnetstudio.ui.components.print_panel import PrintPanel
@@ -90,6 +92,8 @@ class MainWindow(QMainWindow):
         self.enlarge_thumbs = ThumbnailRenderer(self)
         self.enlarge_thumbs.ready.connect(self._on_enlarge_thumb)
         self._enlarge_printed: dict[str, int] = {}
+        self.history = PrintHistory()                  # printed before – across sessions
+        self._date_ok = False                          # event date confirmed in this session
         self._builder: PageBuilder | None = None      # building print pages (one at a time)
         self._print_lock_until = 0.0                    # "Print" ignores a second click right after
         self._rethumb_timer = QTimer(self, singleShot=True, interval=350, timeout=self._rerender_thumbs)
@@ -134,6 +138,7 @@ class MainWindow(QMainWindow):
         self.grid.copies_changed.connect(lambda *_: self._update_summary())
         self.grid.remove_requested.connect(self._remove_photo)
         self.grid.star_toggled.connect(self._on_star)
+        self.grid.reprint_requested.connect(lambda i: self._reprint_one(i, "magnets"))
         self.grid.set_card_width(int(self.settings.get("card_width", 250)))
 
         # ---- enlargements screen (same place as the grid; "★ הגדלות" switches)
@@ -147,6 +152,7 @@ class MainWindow(QMainWindow):
         ev.grid.remove_requested.connect(lambda i: self._set_starred(i, False))
         ev.grid.star_toggled.connect(lambda i, on: on or self._set_starred(i, False))
         ev.grid.card_clicked.connect(self._select_item)
+        ev.grid.reprint_requested.connect(lambda i: self._reprint_one(i, "enlarge"))
         ev.size_changed.connect(self._on_enlarge_size)
         ev.border_changed.connect(self._on_enlarge_border)
         ev.start_changed.connect(self._on_enlarge_start)
@@ -236,7 +242,12 @@ class MainWindow(QMainWindow):
         self.cost_chip.clicked.connect(self._open_settings)
         self.sheets_chip = QLabel()
         self.sheets_chip.setObjectName("CounterChip")
-        for w in (self.reset_btn, self.cost_chip, self.sheets_chip):
+        self.date_chip = QPushButton()
+        self.date_chip.setObjectName("CounterChip")
+        self.date_chip.setToolTip("תאריך האירוע – מופיע בשורת התאריך של המסגרות. לחיצה: שינוי")
+        self.date_chip.clicked.connect(self._change_event_date)
+        self._update_date_chip()
+        for w in (self.date_chip, self.reset_btn, self.cost_chip, self.sheets_chip):
             lay.addWidget(w)
         self.top_bar = bar
 
@@ -481,7 +492,7 @@ class MainWindow(QMainWindow):
         self.queue_panel.update_item_status(item_id, badge, count_printed=0)
         card = self.queue_panel.cards.get(item_id)
         if card is not None:
-            card.set_printed(item.copies_printed)
+            card.set_printed(item.ever_printed)   # also printed in an earlier session → double Space
             card.badge_lbl.setToolTip(item.error)
         gcard = self.grid.cards.get(item_id)
         if gcard is not None:
@@ -490,17 +501,28 @@ class MainWindow(QMainWindow):
                 Stage.ENHANCING: ("בעיבוד", C.ACCENT_AMBER), Stage.COMPOSING: ("בעיבוד", C.ACCENT_AMBER),
                 Stage.SPOOLING: ("בהדפסה", C.ACCENT_AMBER), Stage.QUEUED: ("ממתין", C.ACCENT_AMBER),
                 Stage.FAILED: ("נכשל", C.ACCENT_CORAL),
-            }.get(item.stage, (f"הודפס ×{item.copies_printed}" if item.copies_printed else "", C.ACCENT_MINT))
+            }.get(item.stage, (self._printed_text(item.copies_printed, item.printed_before), C.ACCENT_MINT))
             gcard.set_badge(text, color)
+            gcard.set_printed(item.ever_printed > 0)
             gcard.setToolTip(item.error or item.name)
+
+    @staticmethod
+    def _printed_text(now: int, before: int) -> str:
+        """Card badge: ✓ printed this session (and before), or only in an earlier session."""
+        if now:
+            return f"✓ הודפס ×{now + before}"
+        return f"✓ הודפס בעבר ×{before}" if before else ""
 
     def _on_item_added(self, item_id: str) -> None:
         item = self.queue.items[item_id]
+        item.printed_before = self.history.count(item.path)    # printed in an earlier session
         self.queue_panel.add_queue_card(item_id, item.path)
         card = self.grid.add_card(item_id, item.name)
         card.set_copies(self.copies_box.value() if item.source == "hot"
                         else int(self.settings.get("start_copies", 1)))
         self.thumbs.request(item_id, item.path, self._thumb_params())
+        if item.printed_before:
+            self._show_item(item_id)
         self._update_summary()
 
     def add_photo(self, path: str, source: str = "manual", select: bool = True) -> QueueItem:
@@ -592,7 +614,8 @@ class MainWindow(QMainWindow):
         frame = self.frame_box.currentData()
         return ThumbParams(self.size_box.currentData(), frame,
                            None if is_template(frame) else self.settings.get("frame_landscape"),
-                           make_enhance_filter(self.settings), max_side=520)
+                           make_enhance_filter(self.settings), max_side=520,
+                           event_date=self.settings.get("event_date", ""))
 
     def _enlarge_frames(self) -> tuple[str | None, str | None]:
         """The magnet frame(s) chosen on the magnets screen – used by framed enlargements."""
@@ -607,7 +630,8 @@ class MainWindow(QMainWindow):
         frame, landscape = self._enlarge_frames() if framed else (None, None)
         return ThumbParams(ev.size_key(), frame, landscape, make_enhance_filter(self.settings), max_side=520,
                            border_px=ev.border_px(),
-                           enlarge_frame_size=self.size_box.currentData() if frame or landscape else "")
+                           enlarge_frame_size=self.size_box.currentData() if frame or landscape else "",
+                           event_date=self.settings.get("event_date", ""))
 
     def _rethumb_enlargement(self, item_id: str) -> None:
         item = self.queue.get(item_id)
@@ -653,11 +677,13 @@ class MainWindow(QMainWindow):
                 card = ev.grid.cards.get(item_id)
                 frame, landscape = self._enlarge_frames() if card is not None and card.has_frame() else (None, None)
                 img = render_enlargement(item.path, ev.size_key(), frame, make_enhance_filter(self.settings),
-                                         landscape, ev.border_px(), self.size_box.currentData())
+                                         landscape, ev.border_px(), self.size_box.currentData(),
+                                         self.settings.get("event_date") or None)
             else:
                 frame = self.frame_box.currentData()
                 img = render_magnet(item.path, self.size_box.currentData(), frame, make_enhance_filter(self.settings),
-                                    frame_landscape=None if is_template(frame) else self.settings.get("frame_landscape"))
+                                    frame_landscape=None if is_template(frame) else self.settings.get("frame_landscape"),
+                                    event_date=self.settings.get("event_date") or None)
         except Exception as e:
             log.exception("Large preview failed for %s", item.path)
             self.toast.show_message(f"שגיאה בתצוגה: {e}", "error")
@@ -721,9 +747,11 @@ class MainWindow(QMainWindow):
             card.set_starred(True)
             card.set_frame(ev.framed())
             card.set_copies(ev.start_copies())
-            done = self._enlarge_printed.get(item_id)
-            if done:
-                card.set_badge(f"הודפס ×{done}", ThemeColors.ACCENT_MINT)
+            done = self._enlarge_printed.get(item_id, 0)
+            before = self.history.count(item.path, "enlarge")
+            if done or before:
+                card.set_badge(self._printed_text(done, before), ThemeColors.ACCENT_MINT)
+                card.set_printed(True)
             self.enlarge_thumbs.request(item_id, item.path, self._enlarge_params(item_id))
         elif not on and item_id in ev.grid.cards:
             ev.grid.remove_card(item_id)
@@ -875,7 +903,7 @@ class MainWindow(QMainWindow):
         self._label_start_btn()
         for item_id, card in self.grid.cards.items():       # untouched cards follow the switch
             item = self.queue.get(item_id)
-            if card.copies() == old and item is not None and not item.copies_printed:
+            if card.copies() == old and item is not None and not item.ever_printed:
                 card.set_copies(new)
         self._update_summary()
 
@@ -903,11 +931,57 @@ class MainWindow(QMainWindow):
         s["event_cost"] = round(float(s.get("event_cost", 0)) + sheets * float(s.get("cost_per_sheet") or 0), 2)
         self._update_counters()
 
+    # ================================================================ event date
+    def _frame_in_use(self, view: str) -> str | None:
+        """The frame the next print of this screen applies (None = no frame)."""
+        frame = self.frame_box.currentData() or self.settings.get("frame_landscape")
+        if view == "enlarge":
+            cards = self.enlarge_view.grid.cards.values()
+            return frame if any(c.has_frame() and c.copies() for c in cards) else None
+        return frame
+
+    def _ensure_event_date(self, frame: str | None) -> bool:
+        """Before a frame is applied (chosen, printed, auto-print): the event's date, confirmed once per
+        session – a frame from an earlier event must not print its old date unnoticed."""
+        if not frame or (self._date_ok and self.settings.get("event_date")):
+            return True
+        date = self._ask_event_date(frame)
+        if not date:
+            self.statusBar().showMessage("בלי תאריך אירוע המסגרת לא מולבשת", 5000)
+            return False
+        self._set_event_date(date)
+        return True
+
+    def _ask_event_date(self, frame: str | None = None) -> str | None:
+        dlg = EventDateDialog(self.settings.get("event_date", ""), frame, self)
+        return dlg.date() if dlg.exec() else None
+
+    def _set_event_date(self, date: str) -> None:
+        changed = date != self.settings.get("event_date")
+        self.settings["event_date"] = date
+        self._date_ok = True
+        self._update_date_chip()
+        log.info("Event date: %s", date)
+        self.persist_settings("event date")
+        if changed:
+            self._refresh_preview()
+
+    def _change_event_date(self) -> None:
+        date = self._ask_event_date(self.frame_box.currentData() or self.settings.get("frame_landscape"))
+        if date:
+            self._set_event_date(date)
+
+    def _update_date_chip(self) -> None:
+        date = self.settings.get("event_date", "")
+        self.date_chip.setText(ltr(f"📅 {date}") if date else "📅 תאריך האירוע")
+
     def _reset_event(self) -> None:
         if QMessageBox.question(self, "איפוס אירוע", "לאפס את מוני האירוע (דפים ועלות)?\n"
                                 "המונה הכללי של המגנטים לא מתאפס.") != QMessageBox.StandardButton.Yes:
             return
-        self.settings.update(event_sheets=0, event_cost=0.0)
+        self.settings.update(event_sheets=0, event_cost=0.0, event_date="")
+        self._date_ok = False                      # the next event's date is asked before its frame
+        self._update_date_chip()
         self._update_counters()
         self.persist_settings("reset event")
         self.toast.show_message("מוני האירוע אופסו", "success")
@@ -981,6 +1055,14 @@ class MainWindow(QMainWindow):
 
     def _on_frame_changed(self) -> None:
         path = self.frame_box.currentData()
+        if path and not self._ensure_event_date(path):
+            # no event date → the frame is not applied (back to the previous one)
+            self.frame_box.blockSignals(True)
+            self.frame_box.setCurrentIndex(max(0, self.frame_box.findData(self.settings.get("frame"))
+                                               if self.settings.get("frame") else 0))
+            self.frame_box.blockSignals(False)
+            self._update_frame_chips()
+            return
         self.settings["frame"] = path
         if path:  # a template / frame defines its own canvas size
             try:
@@ -1036,7 +1118,11 @@ class MainWindow(QMainWindow):
         if which == "portrait":
             self._reload_frames(select=str(dest))
             self._on_frame_changed()
+            if self.frame_box.currentData() != str(dest):        # date not given → not applied
+                return
         else:
+            if not self._ensure_event_date(str(dest)):
+                return
             self.settings["frame_landscape"] = str(dest)
             self._update_frame_chips()
             self.persist_settings("landscape frame")
@@ -1113,6 +1199,7 @@ class MainWindow(QMainWindow):
                 out_dir=paths.resolve_output_dir(self.settings.get("output_folder")),
                 job_name=f"MagnetStudio – הגדלות ({len(photos)})",
                 layout_opts=self._layout_opts("enlarge"), kind="enlarge",
+                event_date=self.settings.get("event_date", ""),
                 meta={"ids": ids, "frame_size": self.size_box.currentData(),
                       "counts": dict(zip(ids, copies if isinstance(copies, list) else [copies] * len(ids),
                                          strict=False)),
@@ -1131,22 +1218,74 @@ class MainWindow(QMainWindow):
             photo_copies=[] if isinstance(copies, int) else list(copies),
             out_dir=paths.resolve_output_dir(self.settings.get("output_folder")),
             job_name=f"MagnetStudio – {Path(photos[0]).name}" + (f" (+{len(photos) - 1})" if len(photos) > 1 else ""),
+            event_date=self.settings.get("event_date", ""),
             layout_opts=self._layout_opts(),
             tag=tag,
         )
 
-    def _batch_job(self) -> PrintJob | None:
-        grid = self._active_grid()
+    def _was_printed(self, item_id: str, view: str) -> int:
+        item = self.queue.get(item_id)
+        if item is None:
+            return 0
+        if view == "enlarge":
+            return self._enlarge_printed.get(item_id, 0) + self.history.count(item.path, "enlarge")
+        return item.ever_printed
+
+    def _batch_job(self, printing: bool = True) -> PrintJob | None:
+        """The cards with copies on the screen shown → one job. printing=True (not JPEG):
+        photos already waiting / printing are left out (the same pages must not go out twice in one print
+        cycle), and printed photos (✓, also from earlier sessions) are only included if the user says so."""
+        grid, view = self._active_grid(), self._view
         batch = grid.batch()
         if not batch and grid.selected_id:          # nothing counted → the selected photo ×1
             batch = [(grid.selected_id, 1)]
         if not batch:
-            self.toast.show_message("סמנו ☆ בתמונות שרוצים להגדיל, ובחרו כמות (+)" if self._view == "enlarge"
+            self.toast.show_message("סמנו ☆ בתמונות שרוצים להגדיל, ובחרו כמות (+)" if view == "enlarge"
                                     else "בחרו כמות עותקים בכרטיסי התמונות (+)", "info")
             return None
+        if printing:
+            busy = self.queue.in_flight_ids("enlarge" if view == "enlarge" else "magnet")
+            skipped = [i for i, _ in batch if i in busy]
+            batch = [(i, n) for i, n in batch if i not in busy]
+            if skipped:
+                self.toast.show_message(f"{len(skipped)} תמונות כבר בהדפסה עכשיו – לא נשלחו שוב", "info", 3500)
+            if not batch:
+                return None
+            printed = [i for i, _ in batch if self._was_printed(i, view)]
+            if printed:
+                choice = self._ask_reprint(len(printed), len(batch) - len(printed))
+                if choice is None:
+                    return None
+                if choice == "new":
+                    batch = [(i, n) for i, n in batch if i not in printed]
         ids = [i for i, _ in batch]
         return self._make_job([self.queue.items[i].path for i in ids], [n for _, n in batch], ",".join(ids),
                               view=self._view)
+
+    def _ask_reprint(self, printed: int, fresh: int) -> str | None:
+        """Some photos were printed already (✓). → "new" (only the others) | "all" | None (cancel)."""
+        box = QMessageBox(QMessageBox.Icon.Question, "תמונות שכבר הודפסו",
+                          (f"{printed} מהתמונות כבר הודפסו (מסומנות ✓).\nלהדפיס רק את {fresh} החדשות?" if fresh
+                           else f"כל {printed} התמונות כבר הודפסו (מסומנות ✓).\nלהדפיס אותן שוב?"), parent=self)
+        new_btn = box.addButton(f"רק החדשות ({fresh})", QMessageBox.ButtonRole.AcceptRole) if fresh else None
+        all_btn = box.addButton("הכול, כולל מה שהודפס" if fresh else "הדפס שוב", QMessageBox.ButtonRole.YesRole)
+        box.addButton("ביטול", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(new_btn or all_btn)
+        box.exec()
+        clicked = box.clickedButton()
+        return "new" if clicked is new_btn and new_btn else "all" if clicked is all_btn else None
+
+    def _reprint_one(self, item_id: str, view: str) -> None:
+        """Card menu "הדפס שוב רק את זו" – a deliberate reprint (no question), never twice in one cycle."""
+        grid = self.enlarge_view.grid if view == "enlarge" else self.grid
+        card, item = grid.cards.get(item_id), self.queue.get(item_id)
+        if card is None or item is None:
+            return
+        job = self._make_job([item.path], [max(1, card.copies())], item_id, view=view)
+        if self.queue.submit(job, allow_duplicate=False):
+            self.statusBar().showMessage(f"נשלח שוב להדפסה: {item.name} ×{max(1, card.copies())}", 5000)
+        else:
+            self.toast.show_message("התמונה כבר בהדפסה עכשיו", "info")
 
     def _print_all(self, action: str = "print") -> None:
         """Build every page in the background, then:
@@ -1157,7 +1296,9 @@ class MainWindow(QMainWindow):
             # after 300 ms, so the second click got through)
             log.info("Print ignored: the previous request is still being prepared")
             return
-        job = self._batch_job()
+        if not self._ensure_event_date(self._frame_in_use(self._view)):
+            return
+        job = self._batch_job(printing=action != "jpeg")
         if job is None:
             return
         if action == "print":
@@ -1166,7 +1307,7 @@ class MainWindow(QMainWindow):
             self._print_lock_until = time.monotonic() + 1.5
             self._set_print_buttons(False)
             QTimer.singleShot(1500, lambda: self._set_print_buttons(self._builder is None))
-            if self.queue.submit(job):
+            if self.queue.submit(job, allow_duplicate=False):
                 what = "הגדלות" if job.kind == "enlarge" else "מגנטים"
                 self.statusBar().showMessage(f"נשלח להדפסה: {job.magnet_count()} {what} · "
                                              f"{job.page_count()} דפים", 5000)
@@ -1222,9 +1363,11 @@ class MainWindow(QMainWindow):
         pjob = PrintJob(mode=job.mode, printer_name=job.printer_name, images=list(pages),
                         pages_ready=True, magnets=len(sel_owners), tag="" if enlarge else ",".join(ids),
                         photo_copies=counts, out_dir=job.out_dir, kind=job.kind,
-                        meta={"counts": dict(zip(ids, counts))} if enlarge else {},
+                        meta={"counts": dict(zip(ids, counts, strict=True)), "ids": ids} if enlarge else {},
                         job_name=job.job_name, layout_opts=job.layout_opts)
-        if self.queue.submit(pjob):
+        if not self.queue.submit(pjob, allow_duplicate=False):
+            self.toast.show_message("חלק מהתמונות כבר בהדפסה עכשיו – הדפים לא נשלחו שוב", "info", 4000)
+        else:
             what = "הגדלות" if enlarge else "מגנטים"
             self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} {what} · {n_pages} דפים", 5000)
 
@@ -1268,6 +1411,7 @@ class MainWindow(QMainWindow):
             self._count_sheets(job.page_count())
             if job.kind == "enlarge":
                 self._mark_enlargements_printed(job.meta.get("counts") or {})
+            self._record_history(job)
         self.settings["print_count_total"] = self.queue.total_printed
         self.queue_panel.increment_print_counter(magnets)
         self.persist_settings("print done")  # counter on disk right away
@@ -1276,13 +1420,26 @@ class MainWindow(QMainWindow):
             short = f"נשמר לקובץ PDF: {Path(msg.split(': ', 1)[1]).name}" if msg.startswith("נשמר: ") else msg
             self.toast.show_message(short, "success", 2500)
 
+    def _record_history(self, job: PrintJob) -> None:
+        """Remember what was printed (core/print_history) – a restart must not forget the ✓ marks."""
+        if job.kind == "enlarge":
+            for item_id, n in (job.meta.get("counts") or {}).items():
+                item = self.queue.get(item_id)
+                if item is not None:
+                    self.history.add(item.path, int(n), "enlarge")
+        else:
+            for item in self.queue.items_of(job):
+                self.history.add(item.path, self.queue.copies_in(job, item))
+        self.history.save()
+
     def _mark_enlargements_printed(self, counts: dict[str, int]) -> None:
         """Enlargement copies stay on the cards (like the magnets); the badge shows what was printed."""
         for item_id, n in counts.items():
             self._enlarge_printed[item_id] = self._enlarge_printed.get(item_id, 0) + int(n)
             card = self.enlarge_view.grid.cards.get(item_id)
             if card is not None:
-                card.set_badge(f"הודפס ×{self._enlarge_printed[item_id]}", ThemeColors.ACCENT_MINT)
+                card.set_badge(f"✓ הודפס ×{self._enlarge_printed[item_id]}", ThemeColors.ACCENT_MINT)
+                card.set_printed(True)
 
     def _on_failed(self, msg: str) -> None:
         self.statusBar().showMessage(msg, 8000)
@@ -1290,6 +1447,9 @@ class MainWindow(QMainWindow):
 
     # ================================================================ hot folder / auto print
     def _toggle_auto_print(self, on: bool) -> None:
+        if on and not self._ensure_event_date(self._frame_in_use("magnets")):
+            self.auto_print.setChecked(False)
+            return
         if on:
             folder = self.settings.get("watch_folder") or QFileDialog.getExistingDirectory(
                 self, "בחר תיקייה למעקב")
@@ -1331,7 +1491,7 @@ class MainWindow(QMainWindow):
         per = max(1, rows * cols)
         pending = [(i, self.grid.cards[i].copies()) for i in self.grid.order
                    if (it := self.queue.items[i]).source == "hot" and not it.in_flight
-                   and it.copies_printed == 0 and self.grid.cards[i].copies() > 0]
+                   and it.ever_printed == 0 and self.grid.cards[i].copies() > 0]
         waiting = sum(n for _, n in pending)
         if waiting < per:
             self.statusBar().showMessage(f"Hot Folder: {waiting}/{per} מגנטים לדף הבא", 4000)

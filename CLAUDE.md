@@ -63,6 +63,7 @@ magnetstudio/
     layout.py           פריסת A4 (best-fit)
     print_jobs.py       PrintJob, PrintMode, build_pages, prepare_jobs (בלי Qt)
     watcher.py          מעקב תיקייה (watchdog): created + moved, כל קובץ פעם אחת, מחכה שהתמונה שלמה
+    print_history.py    מה הודפס בעבר (גם בין הפעלות): נתיב+גודל+זמן שינוי → מגנטים / הגדלות
     settings.py         הגדרות: שמירה אטומית, טעינה בטוחה
     secrets.py          מפתח Gemini ב-keychain (keyring) + Fallback
     migrate.py          העתקה חד-פעמית מהמבנה הישן (config/, assets/ בתוך הריפו)
@@ -83,6 +84,7 @@ magnetstudio/
     components/enlarge_view.py EnlargeView – מסך "הגדלות" (תמונות בכוכב: גודל, מסגרת כן/לא, שוליים, התחל מ1/0, איפוס)
     components/queue_panel.py  QueuePanel (התור החי, "⚡ תור חי") + QueueCardWidget + ReprintGuard
     print_preview.py    "בחר דפים…": תיבת סימון לכל דף, סמן/נקה הכל, הקלדת דפים (1,3,5-7), זום, סיכום, הדפסה / JPEG
+    event_date_dialog.py  "מה תאריך האירוע?" – לפני הלבשת מסגרת (תצוגת המסגרת עם התאריך; PNG – אישור ידני)
     designer.py, frame_generator_dialog.py, settings_dialog.py, toast.py
   assets/               לקריאה בלבד: fonts/, templates/ (sample_*), ui/ (SVG),
                         libs/ (FriBiDi 1.0.16, LGPL – נבנה ב-.github/workflows/fribidi.yml; לא לערוך ידנית)
@@ -136,7 +138,13 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
 - עבודה ארוכה (הדפסה, שיפור ענן, מחולל AI) – תמיד ב-QThread, אף פעם לא ב-GUI thread.
 - **הדפסה בזרם:** `PrintJob.iter_pages()` בונה דף-דף; ה-Worker מדפיס תוך כדי (לא לבנות רשימת כל המגנטים).
   "הדפס" נעול 1.5 ש' / בזמן בניית דפים (לחיצה כפולה). המקלדת (רווח) מדפיסה רק כשהתור החי פתוח.
-  Hot Folder "דף מלא" אוסף רק תמונות שלא הודפסו (`copies_printed == 0`) – הכמויות נשארות בכרטיסים.
+  Hot Folder "דף מלא" אוסף רק תמונות שלא הודפסו מעולם (`ever_printed == 0`) – הכמויות נשארות בכרטיסים.
+- **הודפס / הדפסה חוזרת:** כל הדפסה מוצלחת נרשמת ב-`PrintHistory` (`_record_history`). כרטיס מודפס = `set_printed`
+  (מסגרת ירוקה) + "✓ הודפס". "הדפס" עם מודפסים → `_ask_reprint` (חדשות / הכול / ביטול). תמונה שכבר בתור/בהדפסה
+  לא נשלחת שוב: `_batch_job` מדלג + `queue.submit(..., allow_duplicate=False)`.
+- **תאריך אירוע:** `_ensure_event_date(frame)` לפני כל הלבשת מסגרת / הדפסה עם מסגרת / Hot Folder אוטומטי – פעם בסשן.
+  שורת תאריך בתבנית: `TextLayer.role="date"` (המחולל מסמן) או טקסט בפורמט תאריך; `with_event_date` ברינדור.
+  בבדיקות: `_window()` עונה אוטומטית ל-`_ask_reprint` / `_ask_event_date` (דיאלוג מודאלי חוסם בדיקה).
 - הגדרות: לשמור רק דרך `MainWindow.persist_settings(reason)` – אחרי כל הדפסה, שינוי מסגרת,
   Hot Folder, מתג שיפור, דיאלוג הגדרות וסגירה. `save_settings` אטומי ולא זורק.
 - לוג: `log = logging.getLogger(__name__)` בכל מודול; שגיאה לא צפויה → `log.exception(...)`.
@@ -170,7 +178,7 @@ python packaging/build.py                               # → dist/MagnetStudio/
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-64 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+73 בדיקות עוברות – Linux, Windows ו-Mac (CI, 1.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -196,7 +204,9 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 **הדפסה (1.12):** "🖨 הדפס" שולח את כל הדפים מיד · "☑ בחר דפים…" – תצוגה מקדימה עם תיבות סימון, סמן/נקה הכל,
 והקלדת דפים (1,3,5-7). הגדלות גם עם מסגרת המגנט (לכולן / לכל כרטיס).
 **סקירה שנייה (1.12):** 11 באגים תוקנו (ARCHITECTURE.md › סקירה שנייה) – בהם הדפסה כפולה ב-Hot Folder ובלחיצה
-כפולה, רווח שהדפיס בלי תור חי, Hot Folder שפספס קבצים; הדפסה בזרם (זיכרון קבוע). 64 בדיקות.
+כפולה, רווח שהדפיס בלי תור חי, Hot Folder שפספס קבצים; הדפסה בזרם (זיכרון קבוע).
+**נגד טעויות (1.12):** סימון ✓ להדפסות (גם מהפעלות קודמות) + שאלה לפני הדפסה חוזרת · תאריך אירוע לפני הלבשת מסגרת
+(מחליף את שורת התאריך בתבנית) · תמונה שבדרך למדפסת לא נשלחת שוב. 73 בדיקות.
 
 **הבא בתור (הצעות):**
 0. שחר: להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות

@@ -21,6 +21,7 @@ class PhotoCard(QFrame):
     star_toggled = pyqtSignal(str, bool)
     remove_requested = pyqtSignal(str)
     frame_toggled = pyqtSignal(str, bool)
+    reprint_requested = pyqtSignal(str)
 
     def __init__(self, item_id: str, name: str, width: int = 260, parent=None, frame_toggle: bool = False):
         super().__init__(parent)
@@ -31,6 +32,7 @@ class PhotoCard(QFrame):
         self.setObjectName("PhotoCard")
         self.setSizePolicy(card_policy())        # a row with one card must not stretch it to the row height
         self.setProperty("selected", False)
+        self.setProperty("printed", False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(name)
 
@@ -133,6 +135,16 @@ class PhotoCard(QFrame):
         self.frame_btn.blockSignals(False)
         self._label_frame()
 
+    def set_printed(self, on: bool) -> None:
+        """Printed (this session or before): green frame around the card – together with the ✓ badge."""
+        if self.property("printed") != on:
+            self.setProperty("printed", on)
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    def is_printed(self) -> bool:
+        return bool(self.property("printed"))
+
     def set_selected(self, on: bool) -> None:
         self.setProperty("selected", on)
         self.style().unpolish(self)
@@ -192,6 +204,8 @@ class PhotoCard(QFrame):
     def contextMenuEvent(self, e) -> None:
         menu = QMenu(self)
         menu.addAction("הצג בגדול", lambda: self.double_clicked.emit(self.item_id))
+        if self.is_printed():
+            menu.addAction("🖨  הדפס שוב רק את זו", lambda: self.reprint_requested.emit(self.item_id))
         menu.addAction("הסר מהרשימה", lambda: self.remove_requested.emit(self.item_id))
         menu.exec(e.globalPos())
 
@@ -205,6 +219,7 @@ class PhotoGrid(QScrollArea):
     remove_requested = pyqtSignal(str)
     star_toggled = pyqtSignal(str, bool)
     frame_toggled = pyqtSignal(str, bool)
+    reprint_requested = pyqtSignal(str)
 
     def __init__(self, parent=None, *, empty_icon: str = "🖼", empty_title: str = "גררו תמונות לכאן",
                  empty_sub: str = "או לחצו על הכפתור למטה", upload_text: str = "📂  העלאת תמונות",
@@ -275,6 +290,7 @@ class PhotoGrid(QScrollArea):
     def add_card(self, item_id: str, name: str) -> PhotoCard:
         card = PhotoCard(item_id, name, self.card_width, frame_toggle=self._frame_toggles)
         card.frame_toggled.connect(self.frame_toggled)
+        card.reprint_requested.connect(self.reprint_requested)
         card.copies_changed.connect(self.copies_changed)
         card.clicked.connect(self._on_clicked)
         card.double_clicked.connect(self.card_double_clicked)

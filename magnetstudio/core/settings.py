@@ -24,6 +24,8 @@ DEFAULTS = {
     "print_mode": "sheet",       # sheet (rows × cols on paper) · thermal (magnet per page) · a4
     "frame": None,
     "frame_landscape": None,     # PNG frame for landscape photos ("frame" = portrait / JSON)
+    "event_date": "",            # this event's date as typed – on the date line of JSON frames;
+                                 # asked (again each session) before a frame is applied
     "sheet_printer": "",
     "paper": "15x20",            # 15x20 = 6x8" (Mitsubishi CP-D80DW and other dye-sub printers)
     "sheet_rows": 2,
@@ -105,11 +107,16 @@ def _replace(src: str, dst: Path, attempts: int = 5) -> None:
 
 def save_settings(settings: dict, path: Path | None = None) -> bool:
     """Atomically write settings. Returns False (and logs) instead of raising on failure."""
-    path = Path(path) if path else settings_path()
+    return write_json_atomic(settings, Path(path) if path else settings_path(), what="settings")
+
+
+def write_json_atomic(data, path: Path, what: str = "file") -> bool:
+    """JSON → temp file in the same folder → fsync → replace. Never a half-written file (power loss,
+    crash); False (and logged) instead of raising."""
     tmp_name = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(settings, indent=2, ensure_ascii=False)
+        payload = json.dumps(data, indent=2, ensure_ascii=False)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.",
                                          suffix=".tmp", delete=False) as f:
             tmp_name = f.name
@@ -119,7 +126,7 @@ def save_settings(settings: dict, path: Path | None = None) -> bool:
         _replace(tmp_name, path)  # atomic on Windows and POSIX (same folder)
         return True
     except (OSError, TypeError, ValueError) as e:
-        log.error("Could not save settings to %s: %s", path, e)
+        log.error("Could not save %s to %s: %s", what, path, e)
         if tmp_name:
             try:
                 os.unlink(tmp_name)

@@ -106,6 +106,7 @@ class PrintJob:
     border_px: int = 0               # plain border instead of a frame (enlargements)
     kind: str = "magnet"             # "magnet" | "enlarge" – only magnets count on the magnet counter
     meta: dict = field(default_factory=dict)   # caller data (e.g. enlargement copies per card)
+    event_date: str = ""             # shown on the date line of JSON frames (templates.with_event_date)
 
     def _copies_for(self, i: int) -> int:
         if self.photo_copies:
@@ -147,9 +148,10 @@ class PrintJob:
             on = i < len(framed) and bool(framed[i])
             return render_enlargement(path, self.magnet_size, self.frame_path if on else None, self.photo_filter,
                                       self.frame_landscape_path if on else None, self.border_px,
-                                      self.meta.get("frame_size") or "7.5x10")
+                                      self.meta.get("frame_size") or "7.5x10", self.event_date or None)
         return render_magnet(path, self.magnet_size, self.frame_path, self.photo_filter,
-                             frame_landscape=self.frame_landscape_path, border_px=self.border_px)
+                             frame_landscape=self.frame_landscape_path, border_px=self.border_px,
+                             event_date=self.event_date or None)
 
     def iter_pages(self, progress=None):
         """Finished printer pages one at a time → (page, card ids of the magnets on it).
@@ -216,7 +218,8 @@ class PrintJob:
         from magnetstudio.core.framer import is_template, render_magnet
         if is_template(self.frame_path) and not self.photo_copies:
             # one magnet per job; all photos fill the template's slots (strip)
-            magnet = render_magnet(self.photo_paths, self.magnet_size, self.frame_path, self.photo_filter)
+            magnet = render_magnet(self.photo_paths, self.magnet_size, self.frame_path, self.photo_filter,
+                                   event_date=self.event_date or None)
             return out + [magnet] * max(1, self.copies)
         for i, p in enumerate(self.photo_paths):
             n = self._copies_for(i)

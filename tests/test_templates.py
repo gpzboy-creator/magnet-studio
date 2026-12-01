@@ -131,6 +131,7 @@ def _run() -> int:
     from magnetstudio.ui.main_window import MainWindow
 
     win = MainWindow(load_settings())
+    win._ask_event_date = lambda frame=None: "1.1.2026"   # the event date dialog is modal
     d = TemplateDesigner(load_template(SAMPLE), SAMPLE)
     d.template_saved.connect(win.set_active_frame)
     d.frame_exported.connect(win.set_active_frame)

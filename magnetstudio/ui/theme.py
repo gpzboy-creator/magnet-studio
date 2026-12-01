@@ -469,6 +469,7 @@ def app_qss() -> str:
     #PhotoCard {{ background: {C.BG_CARD}; border: 1px solid {C.BORDER_SUBTLE}; border-radius: 12px; }}
     #PhotoCard:hover {{ border-color: {C.TEXT_MUTED}; }}
     #PhotoCard[has-copies="true"] {{ border-color: {C.ACCENT_CYAN}; }}
+    #PhotoCard[printed="true"] {{ border: 2px solid {C.ACCENT_MINT}; }}
     #PhotoCard[selected="true"] {{ border: 2px solid {C.ACCENT_CYAN}; background: {C.BG_HIGHLIGHT}; }}
     #CardThumb {{ background: transparent; color: {C.TEXT_MUTED}; }}
     QToolButton#CardOverlay {{ background: rgba(20, 26, 34, 0.55); color: #FFFFFF; border: none; border-radius: 14px;

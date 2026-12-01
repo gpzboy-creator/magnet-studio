@@ -32,7 +32,12 @@ def _window(settings_update=None):  # noqa: D401
     from magnetstudio.ui.main_window import MainWindow
     s = load_settings()
     s.update(cost_per_sheet=4.0, **(settings_update or {}))
-    return MainWindow(s)
+    win = MainWindow(s)
+    # modal questions would block the test: printed photos → "print all" (tests that check the question
+    # replace this), the event date is confirmed
+    win._ask_reprint = lambda printed, fresh: "all"
+    win._ask_event_date = lambda frame=None: "1.1.2026"
+    return win
 
 
 class FakePreview:
