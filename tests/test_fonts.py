@@ -114,7 +114,7 @@ def _run() -> int:
     check(worst <= 0.002, f"{combos} renders ({', '.join(test_fams)} × weight × text × stroke): "
                           f"max ink loss {worst:.3%}")
     print(f"     (without padding the worst case would lose {old_box_worst[0]:.1%}: {old_box_worst[1]})")
-    if tight:
+    if tight and tight[0] in ("FreeSerif", "DejaVu Serif"):   # Times New Roman (Windows/macOS) has roomy metrics
         check(old_box_worst[0] > 0.005, "tight-metrics font proves the padding matters")
     # alignment: padding must not move glyphs relative to the layout box
     lay = TextLayer(text="מזל טוב", font_family="Rubik", font_size=120, width=800, align="right")
