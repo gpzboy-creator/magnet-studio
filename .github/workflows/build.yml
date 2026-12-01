@@ -113,7 +113,15 @@ jobs:
           gh api -X PATCH "repos/$REPO/git/refs/tags/latest" -f sha="$SHA" -F force=true >/dev/null || true
           gh release edit latest --repo "$REPO" --prerelease \
             --title "MagnetStudio – גרסה אחרונה (build ${{ github.run_number }})" --notes-file notes.md
-          gh release upload latest assets/*.zip --repo "$REPO" --clobber
+          # GitHub sometimes answers 500 while replacing an asset – retry each file so the
+          # release never stays half-empty (the launcher needs MagnetStudio-Windows.zip).
+          for f in assets/*.zip; do
+            for attempt in 1 2 3 4 5; do
+              if gh release upload latest "$f" --repo "$REPO" --clobber; then break; fi
+              if [ "$attempt" = 5 ]; then echo "::error::upload failed: $f"; exit 1; fi
+              echo "retry $attempt for $f"; sleep $((attempt * 10))
+            done
+          done
 
   # run.bat / run.command straight from the repo (what Shahar double-clicks), with and without uv.
   run-from-source:
