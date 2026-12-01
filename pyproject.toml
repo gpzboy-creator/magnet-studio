@@ -28,6 +28,7 @@ dev = [
     "pytest>=8",
     "numpy",                  # tests only
     "pypdf",                  # tests only
+    "psutil",                 # tools/stress_test.py (memory, open files)
     "fonttools",              # converts variable fonts when downloading the font bundle
     "pyinstaller>=6",         # packaging/build.py
 ]
