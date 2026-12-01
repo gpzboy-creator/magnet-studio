@@ -1,0 +1,92 @@
+# Builds FriBiDi (LGPL-2.1) for Windows x64 and macOS arm64, so Pillow's bundled libraqm can lay out Hebrew
+# with nikud correctly (Linux has libfribidi from the system). The outputs are committed to
+# magnetstudio/assets/libs/ and loaded by magnetstudio/_native.py before Pillow. Run by hand when updating.
+name: FriBiDi binaries
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/fribidi.yml"]
+
+env:
+  FRIBIDI_VERSION: "1.0.16"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            out: windows-x64
+          - os: macos-latest
+            out: macos-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+      - name: Build tools
+        run: python -m pip install meson ninja Pillow
+      - name: Download source
+        shell: bash
+        run: |
+          curl -fsSL -o fribidi.tar.xz \
+            "https://github.com/fribidi/fribidi/releases/download/v${FRIBIDI_VERSION}/fribidi-${FRIBIDI_VERSION}.tar.xz"
+          tar xf fribidi.tar.xz
+          mv "fribidi-${FRIBIDI_VERSION}" src
+      - name: Build (Windows – MSVC, static CRT → no extra DLLs)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cd src
+          meson setup build --buildtype=release -Ddocs=false -Dbin=false -Dtests=false \
+            -Ddefault_library=shared -Db_vscrt=mt
+          ninja -C build
+          mkdir -p ../out
+          cp build/lib/fribidi-0.dll ../out/
+      - name: Build (macOS – runs on macOS 11+)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cd src
+          meson setup build --buildtype=release -Ddocs=false -Dbin=false -Dtests=false -Ddefault_library=shared
+          ninja -C build
+          mkdir -p ../out
+          cp build/lib/libfribidi.0.dylib ../out/libfribidi.dylib
+          # Pillow dlopen()s the leaf name "libfribidi.dylib"; an image already loaded with that install
+          # name satisfies it
+          install_name_tool -id libfribidi.dylib ../out/libfribidi.dylib
+          codesign --force -s - ../out/libfribidi.dylib
+          otool -L ../out/libfribidi.dylib
+      - name: License + version
+        shell: bash
+        run: |
+          cp src/COPYING out/FRIBIDI-COPYING.txt
+          echo "GNU FriBiDi ${FRIBIDI_VERSION} – https://github.com/fribidi/fribidi (LGPL-2.1, unmodified source)" > out/FRIBIDI-VERSION.txt
+      - name: Verify – Pillow finds raqm with this library
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import ctypes, os, sys
+          from pathlib import Path
+          out = Path("out").resolve()
+          if sys.platform == "win32":
+              os.environ["PATH"] = str(out) + os.pathsep + os.environ["PATH"]
+              os.add_dll_directory(str(out))
+              ctypes.WinDLL(str(out / "fribidi-0.dll"))
+          else:
+              ctypes.CDLL(str(out / "libfribidi.dylib"), mode=ctypes.RTLD_GLOBAL)
+          from PIL import features
+          print("raqm:", features.check("raqm"), features.version("raqm"), "fribidi:", features.version("fribidi"))
+          assert features.check("raqm"), "raqm still unavailable"
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fribidi-${{ matrix.out }}
+          path: out/
