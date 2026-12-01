@@ -61,7 +61,7 @@ magnetstudio/
     fonts.py            רישום גופנים: סריקה, מיפוי משפחה→קובץ ל-Pillow, הורדת חבילת ברירת מחדל
     ai_enhancer.py      LUT מקומי + Gemini (enhance_local / enhance_cloud / enhance)
     layout.py           פריסת A4 (best-fit)
-    print_jobs.py       PrintJob, PrintMode, build_pages, prepare_jobs (בלי Qt)
+    print_jobs.py       PrintJob (iter_pages – בנייה בזרם), PrintMode, build_pages, save_print_file (בלי Qt)
     watcher.py          מעקב תיקייה (watchdog): created + moved, כל קובץ פעם אחת, מחכה שהתמונה שלמה
     print_history.py    מה הודפס בעבר (גם בין הפעלות): נתיב+גודל+זמן שינוי → מגנטים / הגדלות
     settings.py         הגדרות: שמירה אטומית, טעינה בטוחה
@@ -74,7 +74,7 @@ magnetstudio/
     printer.py          זיהוי מדפסות, PrintWorker (QThread), QPainter→QPrinter, Dry Run ל-PDF
     thumbnails.py       רינדור תמונות ממוזערות ברקע (generation, נסגר כשאין עבודה)
     page_builder.py     בניית דפי הדפסה ברקע לתצוגה מקדימה / JPEG (דף → כרטיסים)
-    enhancement_worker.py, generator_worker.py, fonts_qt.py
+    generator_worker.py, fonts_qt.py
   ui/                   PyQt6 widgets בלבד
     main_window.py      חלון ראשי בסגנון MagnetOti: רשת תמונות + תור חי + הלוגיקה של פאנל ההדפסה; בונה PrintJob
     components/print_panel.py  PrintPanel – ווידג'טים של פאנל ההדפסה (אותות; החלון מחזיק את הלוגיקה)

@@ -8,7 +8,6 @@ Two layouts:
   the one that fits more per page (7.5x10 → 6 per page, 2x3, rotated).
 """
 from dataclasses import dataclass
-from pathlib import Path
 
 from PIL import Image, ImageDraw
 
@@ -91,14 +90,6 @@ def build_a4_sheets(images: list[Image.Image], margin_cm: float = DEFAULT_MARGIN
         page.info["dpi"] = (DPI, DPI)
         sheets.append(page)
     return sheets
-
-
-def save_sheet(page: Image.Image, path: str | Path) -> Path:
-    """Save a sheet with exact 300 DPI metadata."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    page.save(path, dpi=(DPI, DPI), quality=95)
-    return path
 
 
 def _cell_positions(plan: GridPlan, index: int) -> tuple[int, int]:

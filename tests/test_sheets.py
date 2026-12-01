@@ -123,8 +123,8 @@ def test_driver_media_size(qapp, monkeypatch):
 
 
 def test_streamed_pages_match_the_old_build(tmp_path):
-    """PrintJob.iter_pages (one page in memory at a time) gives exactly the pages and owners of
-    build_pages(render_with_owners()) – copies crossing a page edge, portrait + landscape mixed."""
+    """PrintJob.iter_pages (one page in memory at a time) gives exactly the pages of rendering every
+    magnet first and then build_pages – copies crossing a page edge, portrait + landscape mixed."""
     from PIL import Image, ImageChops
     from magnetstudio.core.print_jobs import PrintJob, PrintMode, build_pages
     paths = []
@@ -137,7 +137,12 @@ def test_streamed_pages_match_the_old_build(tmp_path):
         job = PrintJob(mode=mode, printer_name=None, photo_paths=paths, photo_copies=[3, 0, 2, 1],
                        magnet_size="7.5x10", tag="a,b,c,d", layout_opts=opts)
         streamed = list(job.iter_pages())
-        imgs, owners = job.render_with_owners()
+        imgs, owners = [], []                        # the reference: all magnets first, then the pages
+        for i, (p, n) in enumerate(zip(paths, job.photo_copies, strict=True)):
+            if n:
+                magnet = job._render_one(i, p)
+                imgs += [magnet] * n
+                owners += ["abcd"[i]] * n
         old = build_pages(imgs, mode, **opts)
         assert len(streamed) == len(old) == job.page_count(), mode
         for (page, _), ref in zip(streamed, old, strict=True):

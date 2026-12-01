@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QP
                              QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from magnetstudio.ui.widgets import ltr
+from magnetstudio.ui.theme import repolish
 
 
 class PhotoCard(QFrame):
@@ -107,8 +108,7 @@ class PhotoCard(QFrame):
         self._copies = n
         self.count.setText(str(n))
         self.setProperty("has-copies", n > 0)
-        self.style().unpolish(self)
-        self.style().polish(self)
+        repolish(self)
         if emit:
             self.copies_changed.emit(self.item_id, n)
 
@@ -139,16 +139,14 @@ class PhotoCard(QFrame):
         """Printed (this session or before): green frame around the card – together with the ✓ badge."""
         if self.property("printed") != on:
             self.setProperty("printed", on)
-            self.style().unpolish(self)
-            self.style().polish(self)
+            repolish(self)
 
     def is_printed(self) -> bool:
         return bool(self.property("printed"))
 
     def set_selected(self, on: bool) -> None:
         self.setProperty("selected", on)
-        self.style().unpolish(self)
-        self.style().polish(self)
+        repolish(self)
 
     def set_badge(self, text: str, color: str = "") -> None:
         self.badge.setText(ltr(text) if text else "")

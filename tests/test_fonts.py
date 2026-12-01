@@ -16,7 +16,8 @@ from PIL import Image, ImageDraw  # noqa: E402
 
 from magnetstudio.core import fonts
 from magnetstudio.paths import BUNDLED_FONTS_DIR as BUNDLED  # noqa: E402
-from magnetstudio.core.templates import Template, TextLayer, compose_magnet, get_font, render_text_layer  # noqa: E402
+from magnetstudio.core.fonts import get_font  # noqa: E402
+from magnetstudio.core.templates import Template, TextLayer, compose_magnet, render_text_layer  # noqa: E402
 
 OUT = ROOT / "output" / "tests"
 failures = 0

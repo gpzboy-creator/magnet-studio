@@ -28,8 +28,6 @@ from magnetstudio.core.print_jobs import (  # noqa: F401 (re-export)
     PrintMode,
     build_pages,
     is_dry_run,
-    prepare_jobs,
-    save_print_file,
 )
 from magnetstudio.core.sizes import DPI, px_to_cm
 
@@ -214,15 +212,6 @@ def _unique_pdf(folder: Path, mode: PrintMode) -> Path:
     pdf, n = folder / f"{stem}.pdf", 2
     while pdf.exists():
         pdf, n = folder / f"{stem}_{n}.pdf", n + 1
-    return pdf
-
-
-def dry_run(images: list[Image.Image], mode: PrintMode, out_dir: str | Path | None = None,
-            **layout_opts) -> Path:
-    """Print to a PDF file instead of a printer (dev / no printer connected)."""
-    pages = build_pages(images, mode, **layout_opts)
-    pdf = _unique_pdf(Path(out_dir or paths.default_output_dir()), mode)
-    print_pages(pages, mode, pdf_path=pdf, job_name=f"MagnetStudio dry run ({mode.value})")
     return pdf
 
 

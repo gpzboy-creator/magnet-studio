@@ -160,7 +160,7 @@ def _run() -> int:
     j_item = win.add_photo(photos[1], "manual", select=False)
     job = win._make_job(photos[1], 1, j_item.id)
     job.frame_path = str(junk_frame)
-    win.submit_job(job)
+    win.queue.submit(job)
     wait_until(lambda: j_item.stage == Stage.FAILED)
     win.settings["frame"] = None
     (HOME / "hot").mkdir()

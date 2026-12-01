@@ -31,6 +31,7 @@ from magnetstudio.core.settings import save_settings
 from magnetstudio.core.sizes import DEFAULT_ENLARGE_SIZE, ENLARGE_SIZES, MAGNET_SIZES, PAPER_SIZES, get_size
 from magnetstudio.core.templates import load_template
 from magnetstudio.core.print_history import PrintHistory
+from magnetstudio.core.print_jobs import save_print_file
 from magnetstudio.core.watcher import FolderWatcher
 from magnetstudio.services.print_queue import PrintQueueController, QueueItem, Stage
 from magnetstudio.services.page_builder import PageBuilder
@@ -1377,17 +1378,9 @@ class MainWindow(QMainWindow):
             return
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         for i, page in enumerate(pages, 1):
-            page.save(Path(folder) / f"MagnetStudio_{stamp}_{i:03d}.jpg", quality=95, dpi=(300, 300))
+            save_print_file(page, Path(folder) / f"MagnetStudio_{stamp}_{i:03d}.jpg")
         log.info("Saved %d page(s) as JPEG to %s", len(pages), folder)
         self.toast.show_message(f"נשמרו {len(pages)} דפים כ-JPEG", "success", 3000)
-
-    def _print_current(self) -> None:
-        self._print_all()
-
-    def submit_job(self, job: PrintJob) -> None:
-        """Queue a ready-made job (e.g. from a script / test)."""
-        if self.queue.submit(job) and self.queue.waiting:
-            self.statusBar().showMessage(f"נוסף לתור ({self.queue.waiting} ממתינים)")
 
     def _on_busy_changed(self, busy: bool) -> None:
         if busy:

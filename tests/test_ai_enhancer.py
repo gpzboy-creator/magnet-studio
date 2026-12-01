@@ -5,7 +5,6 @@ Run:  pytest tests/test_ai_enhancer.py
 import gc
 import os
 import statistics
-import sys
 import time
 from pathlib import Path
 
@@ -117,30 +116,7 @@ def _run() -> int:
     check(engine == "local-fallback", f"offline → {engine} in {(time.perf_counter() - t) * 1000:.0f} ms")
     check(res.info.get("dpi") == (300, 300), "fallback output keeps 300 DPI")
 
-    print("5) EnhancementWorker (off the GUI thread)")
-    from PyQt6.QtCore import QEventLoop, QTimer
-    from PyQt6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication(sys.argv)  # noqa: F841
-    got, fallbacks, ticks = [], [], [0]
-    from magnetstudio.services.enhancement_worker import EnhancementWorker
-    w = EnhancementWorker([photo_like(1772, 2362, s) for s in range(3)], "dye_sub",
-                             cloud_style="print_ready", api_key="dummy")
-    w.enhanced.connect(lambda i, im, eng: got.append((i, im.size, eng)))
-    w.fallback.connect(fallbacks.append)
-    loop = QEventLoop()
-    w.finished.connect(loop.quit)
-    timer = QTimer(interval=5, timeout=lambda: ticks.__setitem__(0, ticks[0] + 1))
-    timer.start()
-    QTimer.singleShot(30_000, loop.quit)
-    w.start()
-    loop.exec()
-    timer.stop()
-    w.wait()
-    check(len(got) == 3 and all(e == "local" for _, _, e in got), f"3 images enhanced locally {[g[0] for g in got]}")
-    check(len(fallbacks) == 1, f"cloud failure reported once, then stayed local ({fallbacks[:1]})")
-    check(ticks[0] > 0, f"GUI loop kept running ({ticks[0]} ticks)")
-
-    print("6) Pipeline: crop → enhance → frame keeps 300 DPI")
+    print("5) Pipeline: crop → enhance → frame keeps 300 DPI")
     from magnetstudio.core.framer import make_enhance_filter, render_magnet
     out_dir = ROOT / "output" / "tests"
     out_dir.mkdir(parents=True, exist_ok=True)

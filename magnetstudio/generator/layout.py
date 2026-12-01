@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 from magnetstudio.core.sizes import cm_to_px
+from magnetstudio.core.fonts import font_index, get_font
 from magnetstudio.core.templates import (
     CanvasConfig,
     PhotoSlot,
     TextLayer,
-    font_index,
-    get_font,
 )
 
 SERIF_HE = ["Noto Serif Hebrew", "Frank Ruehl CLM", "David", "Times New Roman", "FreeSerif"]

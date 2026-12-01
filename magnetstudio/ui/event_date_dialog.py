@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import datetime
 import logging
-from pathlib import Path
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit, QPushButton,
@@ -135,5 +134,3 @@ class EventDateDialog(QDialog):
             self.preview.show()
 
 
-def frame_name(path: str | None) -> str:
-    return Path(path).stem if path else ""

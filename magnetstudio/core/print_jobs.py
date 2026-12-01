@@ -2,7 +2,7 @@
 
 PrintJob describes what to print; build_pages turns its images into printer pages (sheet: rows ×
 cols on e.g. 15x20 paper – the main mode; thermal: one page per magnet; A4: best-fit sheets);
-prepare_jobs saves print-ready 300 DPI files.
+save_print_file writes a print-ready 300 DPI JPEG.
 The Qt half (QPrinter, PrintWorker) is magnetstudio/services/printer.py.
 """
 from __future__ import annotations
@@ -71,16 +71,9 @@ def build_pages(images: list[Image.Image], mode: PrintMode, **layout_opts) -> li
 def save_print_file(img: Image.Image, path: str | Path) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(path, dpi=(DPI, DPI), quality=95)
+    # 4:4:4 – no chroma subsampling: thin coloured lines (frame ornaments, text) stay sharp in print
+    img.save(path, dpi=(DPI, DPI), quality=95, subsampling=0)
     return path
-
-
-def prepare_jobs(images: list[Image.Image], mode: PrintMode, out_dir: str | Path,
-                 **layout_opts) -> list[Path]:
-    """Save print-ready JPG files (300 DPI) for the chosen mode."""
-    out_dir = Path(out_dir)
-    pages = build_pages(images, mode, **layout_opts)
-    return [save_print_file(p, out_dir / f"{mode.value}_{i:03d}.jpg") for i, p in enumerate(pages, 1)]
 
 
 @dataclass
@@ -121,23 +114,6 @@ class PrintJob:
         n = len(self.images) + (1 if self.photo_paths and str(self.frame_path or "").lower().endswith(".json")
                                 else len(self.photo_paths))
         return n * max(1, self.copies)
-
-    def render_with_owners(self, progress=None) -> tuple[list[Image.Image], list[str]]:
-        """Every magnet to print and the card id it belongs to (tag "id1,id2,…" ↔ photo_paths).
-        Each photo is rendered once; its copies are the same image object, so they sit side by side."""
-        # enlargement jobs carry their card ids in meta (no tag → the print queue leaves the magnet cards alone)
-        ids = list(self.meta.get("ids") or (self.tag.split(",") if self.tag else []))
-        imgs, owners = [], []
-        total = len(self.photo_paths)
-        for i, p in enumerate(self.photo_paths):
-            n = self._copies_for(i)
-            if n:
-                magnet = self._render_one(i, p)
-                imgs += [magnet] * n
-                owners += [ids[i] if i < len(ids) else ""] * n
-            if progress:
-                progress(i + 1, total)
-        return imgs, owners
 
     def _render_one(self, i: int, path) -> Image.Image:
         """One finished print. Enlargements: meta["framed"][i] says whether photo i gets the magnet frame

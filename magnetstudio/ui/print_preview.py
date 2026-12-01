@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayou
                              QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 from magnetstudio.ui.widgets import ltr, pil_to_pixmap
+from magnetstudio.ui.theme import repolish
 
 
 def parse_pages(text: str, total: int) -> list[int] | None:
@@ -88,8 +89,7 @@ class PageTile(QFrame):
         self.box.blockSignals(False)
         self.box.setText(f"דף {self.index + 1} מתוך {self.total}" + (" – יודפס" if on else " – לא יודפס"))
         self.setProperty("selected", on)
-        self.style().unpolish(self)
-        self.style().polish(self)
+        repolish(self)
 
     def mouseReleaseEvent(self, e) -> None:
         if e.button() == Qt.MouseButton.LeftButton:

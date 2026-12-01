@@ -26,7 +26,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageOps
 
-from magnetstudio.core.sizes import DPI, MAGNET_SIZES, get_size
+from magnetstudio.core.sizes import DPI, get_size
 
 TEMPLATE_VERSION = 2
 
@@ -368,8 +368,7 @@ def load_template(path: str | Path, orientation: str = PORTRAIT) -> Template:
 # ============================================================== fonts
 # (font discovery / Qt registration / Pillow mapping live in core/fonts.py)
 
-from magnetstudio.core.fonts import (DEFAULT_FAMILIES, HAS_RAQM, available_font_families,  # noqa: E402,F401
-                        font_index, get_font, resolve_font_path)
+from magnetstudio.core.fonts import HAS_RAQM, get_font  # noqa: E402
 
 
 # ============================================================== colors
@@ -593,5 +592,3 @@ def export_frame_png(t: Template, path: str | Path) -> Path:
     return path
 
 
-def profiles() -> dict[str, str]:
-    return {k: v.label for k, v in MAGNET_SIZES.items()}

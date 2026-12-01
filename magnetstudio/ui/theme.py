@@ -46,9 +46,6 @@ class ThemeColors:
     ACCENT_CYAN_HOVER: str = "#20E5D7"
     ACCENT_CYAN_PRESSED: str = "#00B5A8"
 
-    # Cross-component aliases
-    BG_SURFACE: str = BG_CARD
-    BORDER_FOCUS: str = ACCENT_CYAN
     TEXT_ON_ACCENT: str = "#071716"                 # text on an accent-coloured button
     ACCENT_TINT: str = "rgba(0, 210, 196, 0.14)"    # checked chips / soft selection
     ACCENT_WARM: str = "#FFB703"                    # highlight button (favourites)
@@ -61,11 +58,9 @@ LIGHT = dict(
     BG_ROOT="#F3F5F8", BG_CARD="#FFFFFF", BG_ELEVATED="#EEF2F6", BG_HIGHLIGHT="#DCE7F5",
     BORDER_SUBTLE="#D3DAE3", TEXT_PRIMARY="#1E2733", TEXT_SECONDARY="#4A5565", TEXT_MUTED="#8792A2",
     ACCENT_CYAN="#355C83", ACCENT_MINT="#1F9D6B", ACCENT_AMBER="#E8940A", ACCENT_CORAL="#D64545",
-    ACCENT_CYAN_HOVER="#41699A", ACCENT_CYAN_PRESSED="#2A4B6C", BG_SURFACE="#FFFFFF",
-    BORDER_FOCUS="#355C83", TEXT_ON_ACCENT="#FFFFFF", ACCENT_TINT="rgba(53, 92, 131, 0.12)",
+    ACCENT_CYAN_HOVER="#41699A", ACCENT_CYAN_PRESSED="#2A4B6C", TEXT_ON_ACCENT="#FFFFFF", ACCENT_TINT="rgba(53, 92, 131, 0.12)",
     ACCENT_WARM="#FFA726",
 )
-MODES = ("auto", "light", "dark")
 current_mode = "dark"
 
 
@@ -84,13 +79,10 @@ def resolve_mode(mode: str, app=None) -> str:
 
 def set_mode(mode: str, app=None) -> str:
     """Switch the palette (ThemeColors + aliases). Returns the mode actually used."""
-    global current_mode, ACCENT, OK, WARN, ERR, TEXT_MUTED, BG_HIGHLIGHT
+    global current_mode
     current_mode = resolve_mode(mode, app)
     for k, v in (LIGHT if current_mode == "light" else DARK).items():
         setattr(ThemeColors, k, v)
-    ACCENT = ThemeColors.ACCENT_CYAN
-    OK, WARN, ERR = ThemeColors.ACCENT_MINT, ThemeColors.ACCENT_AMBER, ThemeColors.ACCENT_CORAL
-    TEXT_MUTED, BG_HIGHLIGHT = ThemeColors.TEXT_MUTED, ThemeColors.BG_HIGHLIGHT
     return current_mode
 
 
@@ -512,10 +504,6 @@ def app_qss() -> str:
 # Hebrew-capable UI fonts, best first (Heebo / Assistant ship in assets/fonts).
 UI_FONT_FAMILIES = ["Heebo", "Assistant", "Segoe UI", "SF Pro Text", "Helvetica Neue", "Arial"]
 
-# Short aliases used elsewhere in the app
-ACCENT = C.ACCENT_CYAN
-OK, WARN, ERR = C.ACCENT_MINT, C.ACCENT_AMBER, C.ACCENT_CORAL
-TEXT_MUTED, BG_HIGHLIGHT = C.TEXT_MUTED, C.BG_HIGHLIGHT
 
 
 def _palette():

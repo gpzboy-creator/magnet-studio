@@ -36,7 +36,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from magnetstudio.ui.theme import ThemeColors
+from magnetstudio.ui.theme import ThemeColors, repolish
 from magnetstudio.ui.widgets import ltr, make_thumb
 
 
@@ -246,8 +246,7 @@ class QueueCardWidget(QFrame):
     # [MagnetStudio] selection + reprint confirmation visuals
     def set_selected(self, on: bool) -> None:
         self.setProperty("selected", on)
-        self.style().unpolish(self)
-        self.style().polish(self)
+        repolish(self)
 
     def set_reprint_armed(self, on: bool) -> None:
         self.reprint_armed = on

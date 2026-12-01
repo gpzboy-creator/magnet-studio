@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 
 from PIL import Image, ImageDraw  # noqa: E402
 
-from magnetstudio.core.templates import (HAS_RAQM, PhotoSlot, Template, TextLayer, compose_magnet,  # noqa: E402
+from magnetstudio.core.fonts import HAS_RAQM  # noqa: E402
+from magnetstudio.core.templates import (PhotoSlot, Template, TextLayer, compose_magnet,  # noqa: E402
                             load_template, render_overlay_frame, render_text_layer,
                             save_template, template_to_dict)
 
@@ -96,7 +97,7 @@ def _run() -> int:
     try:
         from bidi import get_display
         from PIL import ImageChops, ImageFont
-        from magnetstudio.core.templates import get_font
+        from magnetstudio.core.fonts import get_font
         f = get_font("", 60)
         a = render_text_layer(TextLayer("שלום עולם", font_size=60, color="#000000FF"))
         b = Image.new("RGBA", a.size, (0, 0, 0, 0))

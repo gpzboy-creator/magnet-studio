@@ -221,8 +221,8 @@ def test_enlargements_with_frame_option(qapp, tmp_path):
         job = win._batch_job()
         assert job.kind == "enlarge" and job.frame_path == str(frame)
         assert job.meta["framed"] == [True, False] and job.meta["frame_size"] == "7.5x10"
-        imgs, owners = job.render_with_owners()
-        assert owners == [a.id, b.id]
+        assert [o for _, ids in job.iter_pages() for o in ids] == [a.id, b.id]
+        imgs = [job._render_one(i, p) for i, p in enumerate(job.photo_paths)]
         assert imgs[0].getpixel((5, imgs[0].height // 2))[0] > 150, "framed one has the red frame"
         assert imgs[1].getpixel((5, imgs[1].height // 2))[0] < 150, "the other one has no frame"
         assert _wait(lambda: all(c._pix is not None for c in ev.grid.cards.values()))

@@ -157,11 +157,6 @@ def canonical_family(name: str) -> str | None:
     return _aliases.get(name.lower()) if name else None
 
 
-def is_custom_family(family: str) -> bool:
-    _ensure_scanned()
-    return _aliases.get(family.lower(), family) in _custom
-
-
 # ============================================================== resolving
 
 def _pick_style(styles: dict[str, str], bold: bool) -> str:
