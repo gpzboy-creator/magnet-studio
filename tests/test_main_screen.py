@@ -321,3 +321,24 @@ def test_double_click_on_print_prints_once(qapp, tmp_path):
         assert win.print_btn.isEnabled()
     finally:
         win.close()
+
+
+def test_space_prints_only_with_the_live_queue_open(qapp, tmp_path):
+    """Regression (1.12): with the live queue hidden (default) a Space anywhere printed a photo."""
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtTest import QTest
+    win = _window({"output_folder": str(tmp_path / "out")})
+    try:
+        win.show()
+        items = [win.add_photo(p, "manual", select=True) for p in _photos(tmp_path, 2)]
+        assert not win.queue_panel.isVisible()
+        win.grid.setFocus()
+        QTest.keyClick(win.grid, Qt.Key.Key_Space)
+        _wait(lambda: False, 0.8)
+        assert not win.queue.is_busy and [i.copies_printed for i in items] == [0, 0]
+        win.live_btn.click()                                   # ⚡ live queue on → Space prints
+        assert win.queue_panel.isVisible()
+        QTest.keyClick(win.grid, Qt.Key.Key_Space)
+        assert _wait(lambda: sum(i.copies_printed for i in items) == 1)
+    finally:
+        win.close()

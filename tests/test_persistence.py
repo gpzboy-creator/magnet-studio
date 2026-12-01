@@ -274,3 +274,21 @@ def _run() -> int:
 def test_persistence():
     """Scenario test – every ✔/✘ line is printed; pytest shows them when a check fails."""
     assert _run() == 0, f"{failures} check(s) failed – see the ✘ lines in the captured output"
+
+
+def test_save_retries_a_briefly_locked_file(monkeypatch, tmp_path):
+    """Windows: an antivirus / OneDrive scan holds settings.json for a moment → retry, don't lose the save."""
+    import os
+    from magnetstudio.core import settings as st
+    calls = []
+    real = os.replace
+
+    def flaky(src, dst):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError("locked")
+        real(src, dst)
+    monkeypatch.setattr(st.os, "replace", flaky)
+    target = tmp_path / "s.json"
+    assert st.save_settings({"paper": "15x20"}, target) is True and len(calls) == 3
+    assert '"15x20"' in target.read_text(encoding="utf-8")

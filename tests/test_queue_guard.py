@@ -69,7 +69,8 @@ def _run() -> int:
         Image.new("RGB", (1600, 1200), c).save(p)
         photos.append(str(p))
     st = load_settings()
-    st.update(output_folder=str(tmp / "out"), print_count_total=0, frame=None, enhance=False)
+    st.update(output_folder=str(tmp / "out"), print_count_total=0, frame=None, enhance=False,
+              show_live_queue=True)            # keyboard printing works in the live queue
     win = MainWindow(st)
     win.show()
     win.printer_box.setCurrentText(DRY_RUN_PRINTER)

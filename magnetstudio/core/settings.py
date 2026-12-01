@@ -90,6 +90,19 @@ def load_settings(path: Path | None = None) -> dict:
     return data
 
 
+def _replace(src: str, dst: Path, attempts: int = 5) -> None:
+    """os.replace, retried briefly: on Windows an antivirus / OneDrive scan holding settings.json makes it
+    fail with PermissionError for a moment."""
+    for i in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(0.05 * (i + 1))
+
+
 def save_settings(settings: dict, path: Path | None = None) -> bool:
     """Atomically write settings. Returns False (and logs) instead of raising on failure."""
     path = Path(path) if path else settings_path()
@@ -103,7 +116,7 @@ def save_settings(settings: dict, path: Path | None = None) -> bool:
             f.write(payload)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp_name, path)  # atomic on Windows and POSIX (same folder)
+        _replace(tmp_name, path)  # atomic on Windows and POSIX (same folder)
         return True
     except (OSError, TypeError, ValueError) as e:
         log.error("Could not save settings to %s: %s", path, e)

@@ -550,7 +550,10 @@ class MainWindow(QMainWindow):
     _QUEUE_KEYS = (Qt.Key.Key_Space, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Escape)
 
     def eventFilter(self, obj, event) -> bool:
+        # keyboard printing (Space / ↑ ↓ / Esc) belongs to the live queue – with it hidden (the default)
+        # a Space anywhere in the window printed the selected queue photo, a whole sheet
         if (event.type() == QEvent.Type.KeyPress and event.key() in self._QUEUE_KEYS
+                and self.queue_panel.isVisible()
                 and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
                 and isinstance(obj, QWidget) and obj.window() is self):
             focus = QApplication.focusWidget()

@@ -182,6 +182,8 @@ class QueueCardWidget(QFrame):
         info_layout.addWidget(self.title_lbl)
         info_layout.addLayout(meta_layout)
         layout.addLayout(info_layout, stretch=1)
+        # (the action buttons go under the text, see below – beside it they made the card wider than the
+        #  live-queue panel)
 
         # 3. Action Buttons  [MagnetStudio] Hebrew: Inspect → תצוגה, +1 Copy → +1 עותק, Reprint → הדפס
         btn_layout = QHBoxLayout()
@@ -207,7 +209,8 @@ class QueueCardWidget(QFrame):
         btn_layout.addWidget(self.btn_inspect)
         btn_layout.addWidget(self.btn_copy)
         btn_layout.addWidget(self.btn_reprint)
-        layout.addLayout(btn_layout)
+        btn_layout.addStretch()
+        info_layout.addLayout(btn_layout)
 
         self._blink_on = False
         self._blink = QTimer(self)
