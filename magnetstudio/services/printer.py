@@ -308,6 +308,20 @@ class PrintWorker(QThread):
                     owners.append(ids)
                     yield page
 
+            if job.stream is not None:
+                # pages from the preview's builder: it may end with none of the chosen ones (fewer pages
+                # than estimated, all photos unreadable – it reports that itself) → nothing to send is
+                # not a print error
+                it = pages()
+                first = next(it, None)
+                if first is None:
+                    log.info("Preview print: no page came from the builder – nothing sent")
+                    self.succeeded.emit("לא נשלחו דפים")
+                    return
+                page_iter = itertools.chain([first], it)
+            else:
+                page_iter = pages()
+
             def on_sent(i: int) -> None:
                 job.sent_owners.extend(o for o in owners[i] if o)
                 job.sent_pages += 1
@@ -322,7 +336,7 @@ class PrintWorker(QThread):
             else:
                 self.status.emit(f"שולח ל-{job.printer_name}…")
 
-            done = print_pages(pages(), job.mode, job.printer_name, pdf, job.job_name,
+            done = print_pages(page_iter, job.mode, job.printer_name, pdf, job.job_name,
                                progress=lambda d, t: self.progress.emit(d, t),
                                should_cancel=lambda: self._cancel, total=total, on_sent=on_sent)
             secs = time.perf_counter() - t0

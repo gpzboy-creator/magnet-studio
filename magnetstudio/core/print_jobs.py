@@ -357,9 +357,10 @@ class PrintJob:
             return
         from magnetstudio.core.framer import is_template
         if is_template(self.frame_path) and not self.photo_copies and len(self.photo_paths) > 1:
-            # one strip magnet from all photos – small, the old path is fine
+            # one strip magnet from all photos – small, the old path is fine (every card is on it)
+            strip_ids = [t for t in (self.tag.split(",") if self.tag else []) if t]
             for page in build_pages(self.render_images(), self.mode, **self.layout_opts):
-                yield page, []
+                yield page, strip_ids
             return
         ids = list(self.meta.get("ids") or (self.tag.split(",") if self.tag else []))
         buf: list[tuple[Image.Image, str]] = [(img, "") for img in self.images for _ in range(max(1, self.copies))]

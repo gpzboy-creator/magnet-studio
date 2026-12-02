@@ -514,3 +514,107 @@ def test_dialogs_are_freed_after_use(qapp, tmp_path, monkeypatch):
         assert len(win.findChildren(QDialog)) == before, "no dialogs left behind"
     finally:
         win.close()
+
+
+def test_close_during_preview_print_stops_builder(qapp, tmp_path, monkeypatch):
+    """Closing while the preview's builder still feeds a print: the builder stops at once (not 30 s of
+    waiting, then a running thread destroyed – which aborts the process)."""
+    import magnetstudio.ui.main_window as mw
+    from magnetstudio.ui.print_preview import PrintPreviewDialog
+    _slow_render(monkeypatch, 0.2)
+
+    class PrintAtOnce(PrintPreviewDialog):
+        def exec(self):
+            self._finish("print")
+            return self.result()
+
+    monkeypatch.setattr(mw, "PrintPreviewDialog", PrintAtOnce)
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 1})
+    for p in _photos(tmp_path, 24):                                   # 6 pages ≈ 5 s of building
+        win.add_photo(p, "manual", select=False)
+    win._print_all("preview")
+    assert _wait(lambda: win.queue.is_busy, 10)
+    b = win._builder
+    assert b is not None and b.isRunning()
+    t = time.monotonic()
+    win.close()
+    assert time.monotonic() - t < 5 and not b.isRunning()
+
+
+def test_new_row_does_not_resize_every_card(qapp):
+    """A card that opens a new row made the layout squeeze every card and grow it back (2 smooth rescales
+    per card) – the UI froze longer and longer during an event. Now only the new card is laid out."""
+    from PyQt6.QtGui import QImage
+
+    from magnetstudio.ui.components.photo_grid import PhotoCard, PhotoGrid
+    g = PhotoGrid()
+    g.resize(1200, 700)
+    g.show()
+    img = QImage(176, 235, QImage.Format.Format_RGB32)
+    img.fill(0x336699)
+    for i in range(40):
+        g.add_card(f"c{i}", f"p{i}.jpg").set_image(img)
+    qapp.processEvents()
+    resized = []
+    real = PhotoCard.resizeEvent
+
+    def spy(self, e):
+        if e.oldSize().isValid():
+            resized.append(self.item_id)
+        real(self, e)
+    PhotoCard.resizeEvent = spy
+    try:
+        for i in range(40, 52):                          # several new rows
+            g.add_card(f"c{i}", f"p{i}.jpg").set_image(img)
+            qapp.processEvents()
+        assert resized == [], f"{len(resized)} existing cards were resized"
+        c = g.cards["c0"]
+        c._rescale()
+        n = c.thumb.pixmap().cacheKey()
+        c._rescale()                                      # same size → the shown pixmap is kept
+        assert c.thumb.pixmap().cacheKey() == n
+    finally:
+        PhotoCard.resizeEvent = real
+        g.deleteLater()
+
+
+def test_nothing_new_to_print_is_not_an_empty_job(qapp, tmp_path):
+    """"Only the new ones" when every photo was printed → nothing is queued (an empty job failed with
+    "אין מה להדפיס" in the soak test), and no empty preview opens."""
+    import magnetstudio.ui.main_window as mw
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 1})
+    try:
+        for p in _photos(tmp_path, 3):
+            win.add_photo(p, "manual", select=False)
+        win._print_all("print")
+        assert _wait(lambda: not win.queue.is_busy and win.queue.active_job is None, 30)
+        win._ask_reprint = lambda printed, fresh: "new"
+        assert win._batch_job() is None
+        opened = []
+        real = mw.PrintPreviewDialog
+        mw.PrintPreviewDialog = lambda *a, **k: opened.append(1)
+        try:
+            win._print_lock_until = 0
+            win._print_all("preview")
+        finally:
+            mw.PrintPreviewDialog = real
+        assert not opened and not win.queue.is_busy
+    finally:
+        win.close()
+
+
+def test_preview_print_with_no_page_ends_quietly(qapp, tmp_path):
+    """The builder ended without any chosen page → the job sends nothing and is not a print error."""
+    from magnetstudio.core.print_jobs import PageStream, PrintJob, PrintMode
+    from magnetstudio.services.printer import DRY_RUN_PRINTER, PrintWorker
+    st = PageStream()
+    st.close()
+    job = PrintJob(mode=PrintMode.SHEET, printer_name=DRY_RUN_PRINTER, pages_ready=True, stream=st,
+                   page_indices=[0, 1], out_dir=str(tmp_path))
+    w = PrintWorker(job)
+    got = []
+    w.succeeded.connect(lambda m: got.append(("ok", m)))
+    w.failed.connect(lambda m: got.append(("fail", m)))
+    w.start()
+    assert _wait(lambda: w.isFinished() and got, 10)
+    assert got == [("ok", "לא נשלחו דפים")] and job.sent_owners == []

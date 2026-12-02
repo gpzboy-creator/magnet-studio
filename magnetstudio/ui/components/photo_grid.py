@@ -10,8 +10,8 @@ from math import ceil
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QImage, QPixmap
-from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea,
-                             QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout, QMenu, QPushButton,
+                             QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from magnetstudio.ui.widgets import ltr
 from magnetstudio.ui.theme import repolish
@@ -32,6 +32,7 @@ class PhotoCard(QFrame):
         self.name = name
         self._copies = 0
         self._pix: QPixmap | None = None
+        self._scaled_for = None          # (thumb size, dpr, picture) the shown pixmap was made for
         self.setObjectName("PhotoCard")
         self.setSizePolicy(card_policy())        # a row with one card must not stretch it to the row height
         self.setProperty("selected", False)
@@ -101,6 +102,7 @@ class PhotoCard(QFrame):
 
     def set_image(self, img: QImage) -> None:
         self._pix = QPixmap.fromImage(img)
+        self._scaled_for = None
         self._rescale()
 
     def set_copies(self, n: int, emit: bool = False) -> None:
@@ -175,6 +177,11 @@ class PhotoCard(QFrame):
 
     def _rescale(self) -> None:
         if self._pix is not None:
+            key = (self.thumb.width(), self.thumb.height(), self.devicePixelRatioF(), self._pix.cacheKey())
+            if key == self._scaled_for:            # same picture at the same size – nothing to redo
+                self._place_overlays()
+                return
+            self._scaled_for = key
             # the thumbnail arrives at the shown size × the screen's scaling (PhotoGrid.thumb_px) – used as is,
             # so the card holds one small picture, sharp at 125 % / 150 % Windows scaling too
             dpr = self.devicePixelRatioF()
@@ -251,6 +258,11 @@ class PhotoGrid(QScrollArea):
         self.grid.setHorizontalSpacing(16)
         self.grid.setVerticalSpacing(16)
         self.grid.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+        # the container grows to the layout's minimum before the layout runs: a card that opened a new row
+        # made the layout squeeze EVERY card into the old height first (12 px) and grow them back right
+        # after – two resizes and two smooth rescales per card, every few photos; the UI froze longer and
+        # longer as an event went on (soak test: 600 ms at 650 photos)
+        self.grid.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
 
         # empty state – like MagnetOti: a big drop zone and an upload button
         self.empty = QWidget()

@@ -56,6 +56,7 @@ from magnetstudio.ui.toast import Toast
 from magnetstudio.ui.widgets import ltr, pil_to_pixmap
 
 log = logging.getLogger(__name__)
+_DETACHED_BUILDERS: set = set()   # page builders outliving the window at close (see closeEvent)
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
@@ -1172,6 +1173,9 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
                     return None
                 if choice == "new":
                     batch = [(i, n) for i, n in batch if i not in printed]
+            if not batch:                            # a job with no photos printed "nothing" as an error
+                self.toast.show_message("אין תמונות חדשות להדפסה – כולן כבר הודפסו", "info", 3500)
+                return None
         ids = [i for i, _ in batch]
         return self._make_job([self.queue.items[i].path for i in ids], [n for _, n in batch], ",".join(ids),
                               view=self._view)
@@ -1255,6 +1259,9 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         (it used to wait for every page – over a minute for a big event). "Print" waits only for the chosen
         pages; building stops when nothing more is needed. Pages go to disk (PageFile); the folder is deleted
         once both the dialog is closed and the builder has stopped – unless the queue took the pages."""
+        if job.page_count() < 1:
+            self.toast.show_message("אין דפים להצגה", "info")
+            return
         scratch = str(paths.page_cache_dir() / uuid.uuid4().hex[:12])
         job.scratch_dir = scratch
         state = {"closed": False, "built": False, "queued": False}
@@ -1512,7 +1519,13 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         self.thumbs.stop()
         self.enlarge_thumbs.stop()
         if self._builder is not None:          # a running QThread must not be destroyed with the window
-            self._builder.wait(30000)
+            b = self._builder
+            b.cancel()                          # stops between magnets (it may be feeding a preview print)
+            if not b.wait(10000):               # still inside one render – let it end on its own
+                log.warning("Page builder still running at close – detached")
+                b.setParent(None)
+                _DETACHED_BUILDERS.add(b)
+                b.finished.connect(lambda b=b: _DETACHED_BUILDERS.discard(b))
         if self._watcher:
             self._watcher.stop()
         self.queue.shutdown()
