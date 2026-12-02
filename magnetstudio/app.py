@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QApplication
 from magnetstudio import __version__
 from magnetstudio import paths
 from magnetstudio.core.applog import install_exception_hooks, log_startup_banner, setup_logging
+from magnetstudio.core.memory import tune_allocator
 from magnetstudio.core.migrate import migrate_legacy
 from magnetstudio.core.secrets import migrate_plaintext_key
 from magnetstudio.core.settings import load_settings, save_settings, settings_path
@@ -81,6 +82,8 @@ def _prepare_user_data() -> dict:
 def main() -> int:
     setup_logging()
     log_startup_banner(__version__, _qt_versions())
+    if tune_allocator():                  # Linux: big image buffers go back to the system when freed
+        log.info("Memory: glibc mmap threshold 1 MB")
     window = None
 
     def show_error(msg: str) -> None:  # unexpected exception → toast, app keeps running

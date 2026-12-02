@@ -216,6 +216,7 @@ class PhotoCard(QFrame):
             menu.addAction("🖨  הדפס שוב רק את זו", lambda: self.reprint_requested.emit(self.item_id))
         menu.addAction("הסר מהרשימה", lambda: self.remove_requested.emit(self.item_id))
         menu.exec(e.globalPos())
+        menu.deleteLater()
 
 
 class PhotoGrid(QScrollArea):

@@ -203,6 +203,8 @@ def main() -> int:
     from PyQt6.QtWidgets import QApplication
 
     import magnetstudio  # noqa: F401 – FriBiDi before Pillow, like the app
+    from magnetstudio.core.memory import tune_allocator
+    tune_allocator()                                           # as the app does at startup
     from magnetstudio.ui import theme
     app = QApplication.instance() or QApplication([])
     theme.set_mode("light")

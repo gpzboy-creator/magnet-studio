@@ -970,6 +970,7 @@ class TemplateDesigner(QMainWindow):
         lay.addWidget(lbl)
         lay.addWidget(QLabel(f"{img.width} x {img.height} px"))
         dlg.exec()
+        dlg.deleteLater()
 
     # ---- files
     def _default_path(self, suffix: str) -> Path:
@@ -1041,6 +1042,7 @@ class TemplateDesigner(QMainWindow):
         dlg = FrameGeneratorDialog(self.template.canvas.profile, settings, self)
         dlg.template_ready.connect(self.apply_generated)
         dlg.exec()
+        dlg.deleteLater()
 
     def apply_generated(self, frame: "Template | TemplatePair") -> None:
         """Replace the canvas with a generated template or pair (asks to save unsaved work first)."""

@@ -455,3 +455,62 @@ def test_parallel_render_same_pages_in_order(tmp_path, monkeypatch):
     assert all(a == b for (a, _), (b, _) in zip(one, four, strict=True)), "identical pages"
     monkeypatch.delenv("MAGNETSTUDIO_RENDER_THREADS")
     assert 1 <= render_threads() <= 4
+
+
+def test_live_queue_cards_built_only_when_opened(qapp, tmp_path):
+    """Live queue closed (default): no card widgets per photo (~225 KB each). Opening it builds them in
+    order, with the current status, "printed" counts and the grid's thumbnails."""
+    from magnetstudio.services.print_queue import Stage
+    from magnetstudio.ui.components.queue_panel import QueueCardWidget
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 1})
+    try:
+        win.resize(1200, 800)
+        win.show()
+        items = [win.add_photo(p, "manual", select=False) for p in _photos(tmp_path, 5)]
+        assert _wait(lambda: all(c._pix is not None for c in win.grid.cards.values()))
+        assert win.queue_panel.isHidden()
+        assert not win.findChildren(QueueCardWidget), "no queue cards while the live queue is closed"
+        win.queue.print_item(items[0].id, 1)
+        assert _wait(lambda: items[0].stage == Stage.PRINTED, 30)
+        win._toggle_live_panel(True)
+        qapp.processEvents()
+        cards = win.queue_panel._cards
+        assert list(win.queue_panel._order) == [i.id for i in reversed(items)], "newest first"
+        assert set(cards) == {i.id for i in items} and not win.queue_panel._pending
+        lay = win.queue_panel.cards_layout
+        assert [lay.itemAt(k).widget().job_id for k in range(5)] == win.queue_panel._order
+        assert cards[items[0].id].status.name == "PRINTED" and cards[items[0].id].printed == 1
+        assert all(c.thumb_label.pixmap() is not None and not c.thumb_label.pixmap().isNull()
+                   for c in cards.values()), "thumbnails from the grid"
+        (tmp_path / "more").mkdir()
+        new = win.add_photo(_photos(tmp_path / "more", 1)[0], "manual", select=False)
+        assert new.id in cards and lay.itemAt(0).widget().job_id == new.id, "open: built at once, on top"
+        win._toggle_live_panel(False)
+        win.queue_panel.remove_card(items[1].id)
+        assert items[1].id not in win.queue_panel._order
+    finally:
+        win.close()
+
+
+def test_dialogs_are_freed_after_use(qapp, tmp_path, monkeypatch):
+    """Dialogs created with the window as parent stayed alive until the app closed – the reprint question
+    at every print, the large view with its ~4 MB picture at every double-click. Over an event day they
+    added up."""
+    from PyQt6.QtWidgets import QDialog, QMessageBox
+    win = _window({"start_copies": 1})
+    try:
+        item = win.add_photo(_photos(tmp_path, 1)[0], "manual", select=False)
+        monkeypatch.setattr(QDialog, "exec", lambda self: 0)
+        monkeypatch.setattr(QMessageBox, "exec", lambda self: 0)
+        before = len(win.findChildren(QDialog))
+        for _ in range(3):
+            win._show_large(item.id)
+            type(win)._ask_reprint(win, 2, 1)
+            win._open_settings()
+            qapp.processEvents()
+        from PyQt6.QtCore import QCoreApplication, QEvent
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+        qapp.processEvents()
+        assert len(win.findChildren(QDialog)) == before, "no dialogs left behind"
+    finally:
+        win.close()

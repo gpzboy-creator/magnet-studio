@@ -285,10 +285,15 @@ class QueuePanel(QWidget):
     keyboard_print = pyqtSignal(str, bool)       # [MagnetStudio] job_id, is_reprint
     selection_changed = pyqtSignal(str)          # [MagnetStudio]
     status_message = pyqtSignal(str)             # [MagnetStudio] text for the status bar
+    cards_built = pyqtSignal(list)               # [MagnetStudio] ids whose cards were just built (lazy)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self._cards: Dict[str, QueueCardWidget] = {}
+        # [MagnetStudio] cards are built only while the panel is shown: with the live queue closed (the
+        # default) a photo costs a few values here instead of ~225 KB of widgets + thumbnail – 1,500 photos
+        # of a long event ≈ 330 MB. Opening the panel builds them (cards_built → the window adds thumbnails).
+        self._pending: Dict[str, dict] = {}
         self._order: list[str] = []          # display order, top → bottom
         self.selected_id: Optional[str] = None
         self._pulse_state = False
@@ -415,16 +420,53 @@ class QueuePanel(QWidget):
         photo_path: str,
         status: QueueItemStatus = QueueItemStatus.INCOMING,
         copies: int = 1,
-    ) -> QueueCardWidget:
-        card = QueueCardWidget(job_id=job_id, photo_path=photo_path, status=status, copies=copies)
+    ) -> Optional[QueueCardWidget]:
+        """[MagnetStudio] → the card, or None while the panel is hidden (built when it is shown)."""
+        spec = {"path": photo_path, "status": status, "copies": copies, "printed": 0, "tip": "",
+                "created": time.strftime("%H:%M:%S")}
+        self._order.insert(0, job_id)
+        if self.isHidden():
+            self._pending[job_id] = spec
+            return None
+        card = self._make_card(job_id, spec)
+        self.cards_layout.insertWidget(0, card)
+        return card
+
+    def _make_card(self, job_id: str, spec: dict) -> QueueCardWidget:
+        card = QueueCardWidget(job_id=job_id, photo_path=spec["path"], status=spec["status"], copies=spec["copies"])
+        card.created = spec["created"]
+        card.set_printed(spec["printed"])
+        card.badge_lbl.setToolTip(spec["tip"])
         card.copy_requested.connect(self.add_copy_job.emit)
         card.reprint_requested.connect(self._on_reprint_button)
         card.inspect_requested.connect(self.inspect_job.emit)
-
         self._cards[job_id] = card
-        self._order.insert(0, job_id)
-        self.cards_layout.insertWidget(0, card)
         return card
+
+    def build_pending(self) -> None:
+        """[MagnetStudio] build the cards of photos added while the panel was hidden, in place."""
+        if not self._pending:
+            return
+        built = []
+        for pos, job_id in enumerate(self._order):        # layout index == position in _order
+            spec = self._pending.pop(job_id, None)
+            if spec is not None:
+                self.cards_layout.insertWidget(pos, self._make_card(job_id, spec))
+                built.append(job_id)
+        self.cards_built.emit(built)
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self.build_pending()
+
+    def set_card_info(self, job_id: str, printed: int, tooltip: str = "") -> None:
+        """[MagnetStudio] magnets printed from the photo (also in earlier sessions) + error tooltip."""
+        card = self._cards.get(job_id)
+        if card is not None:
+            card.set_printed(printed)
+            card.badge_lbl.setToolTip(tooltip)
+        elif job_id in self._pending:
+            self._pending[job_id].update(printed=printed, tip=tooltip)
 
     def set_thumb(self, job_id: str, img: QImage) -> None:
         """[MagnetStudio] the finished magnet rendered for the grid → this card's thumbnail."""
@@ -434,6 +476,9 @@ class QueuePanel(QWidget):
 
     def remove_card(self, job_id: str) -> None:
         """[MagnetStudio] photo removed from the grid → drop its card here too."""
+        if self._pending.pop(job_id, None) is not None:
+            self._order.remove(job_id)
+            return
         card = self._cards.pop(job_id, None)
         if card is None:
             return
@@ -512,6 +557,8 @@ class QueuePanel(QWidget):
         return True
 
     def update_item_status(self, job_id: str, status: QueueItemStatus, count_printed: int = 1) -> None:
+        if job_id in self._pending:
+            self._pending[job_id]["status"] = status
         if job_id in self._cards:
             self._cards[job_id].update_status(status)
             if status == QueueItemStatus.PRINTED:
@@ -554,4 +601,5 @@ class QueuePanel(QWidget):
 
     @property
     def cards(self) -> Dict[str, QueueCardWidget]:
+        self.build_pending()          # [MagnetStudio] whoever asks for the widgets gets all of them
         return self._cards

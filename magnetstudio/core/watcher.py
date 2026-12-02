@@ -80,16 +80,108 @@ def _decodes(path: Path) -> bool:
 
 
 class FolderWatcher:
-    def __init__(self, folder: str | Path, callback: Callable[[Path], None]):
+    """New images in `folder` → callback(path), each once. Watchdog notifications plus a safety net for
+    hours of event work: every SWEEP_S seconds the folder is listed – files whose notification was lost
+    (Windows drops them when many arrive at once, network drives miss them, the folder was away for a
+    moment) are reported too; a watcher thread that died is started again; on_status(False / True) when
+    the folder becomes unavailable / is back. Files already there at start() are not reported."""
+
+    SWEEP_S = 10.0
+
+    def __init__(self, folder: str | Path, callback: Callable[[Path], None],
+                 on_status: Callable[[bool], None] | None = None):
         self.folder = Path(folder)
-        self._observer = Observer()
-        self._observer.schedule(_NewImageHandler(callback, self.folder), str(self.folder), recursive=False)
+        self._handler = _NewImageHandler(callback, self.folder)
+        self._on_status = on_status
+        self._observer = None
+        self._stop = threading.Event()
+        self._sweeper: threading.Thread | None = None
+        self._available = True
+
+    def _start_observer(self) -> None:
+        obs = Observer()
+        obs.schedule(self._handler, str(self.folder), recursive=False)
+        obs.daemon = True
+        obs.start()
+        self._observer = obs
 
     def start(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
-        self._observer.start()
+        with self._handler._lock:                     # what is there now is old – never reported
+            self._handler._seen.update(str(f.resolve()).lower() for f in self._images())
+        self._start_observer()
+        self._sweeper = threading.Thread(target=self._sweep_loop, name="hot-folder-sweep", daemon=True)
+        self._sweeper.start()
         log.info("Hot folder watching %s", self.folder)
 
+    def _healthy(self) -> bool:
+        """The dispatching thread and the thread that listens to the system (an "emitter" – it ends when
+        the folder disappears, while the observer keeps running) are both alive."""
+        obs = self._observer
+        if obs is None or not obs.is_alive():
+            return False
+        emitters = list(getattr(obs, "emitters", ()))
+        return bool(emitters) and all(e.is_alive() for e in emitters)
+
+    def _images(self) -> list[Path]:
+        return [f for f in self.folder.iterdir()
+                if f.suffix.lower() in IMAGE_EXTS and not f.name.startswith(".") and f.is_file()]
+
+    def _set_available(self, ok: bool) -> None:
+        if ok != self._available:
+            self._available = ok
+            (log.info if ok else log.warning)("Hot folder %s: %s", "available again" if ok else "UNAVAILABLE",
+                                              self.folder)
+            if self._on_status:
+                self._on_status(ok)
+
+    def sweep(self) -> int:
+        """One check (the sweeper thread calls it; tests too). → new files found that no event reported."""
+        try:
+            files = self._images()
+        except OSError:
+            self._set_available(False)
+            return 0
+        self._set_available(True)
+        if not self._healthy():
+            log.warning("Hot folder watcher had stopped – starting it again")
+            old, self._observer = self._observer, None
+            if old is not None:
+                try:
+                    old.stop()
+                except Exception:  # noqa: BLE001 – it is dead already
+                    pass
+            try:
+                self._start_observer()
+            except OSError as e:
+                log.error("Hot folder watcher could not restart: %s", e)
+        found = 0
+        for f in sorted(files, key=lambda x: x.stat().st_mtime if x.exists() else 0):
+            if self._stop.is_set():
+                break
+            key = str(f.resolve()).lower()
+            with self._handler._lock:
+                if key in self._handler._seen:
+                    continue
+            log.info("Hot folder: %s found by the periodic check (no notification came)", f.name)
+            found += 1
+            self._handler._handle(f)
+        return found
+
+    def _sweep_loop(self) -> None:
+        while not self._stop.wait(self.SWEEP_S):
+            try:
+                self.sweep()
+            except Exception:  # noqa: BLE001 – the safety net must not die either
+                log.exception("Hot folder periodic check failed")
+
     def stop(self) -> None:
-        self._observer.stop()
-        self._observer.join()
+        self._stop.set()
+        if self._observer is not None:
+            self._observer.stop()
+            try:
+                self._observer.join(5)
+            except RuntimeError:
+                pass
+        if self._sweeper is not None:
+            self._sweeper.join(5)

@@ -74,6 +74,7 @@ def frame_files() -> list[Path]:
 class _WatcherBridge(QObject):
     """watchdog calls back on its own thread; this hops the event to the GUI thread."""
     new_photo = pyqtSignal(str)
+    folder_status = pyqtSignal(bool)        # hot folder available / unavailable
 
 
 class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
@@ -87,6 +88,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         self._watcher: FolderWatcher | None = None
         self._bridge = _WatcherBridge()
         self._bridge.new_photo.connect(self._on_new_photo)
+        self._bridge.folder_status.connect(self._on_folder_status)
         self.thumbs = ThumbnailRenderer(self)
         self.thumbs.ready.connect(self._on_thumb)
         self.thumbs.failed.connect(lambda item_id, msg: self.grid.cards.get(item_id) and
@@ -179,6 +181,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         self.queue_panel.inspect_job.connect(self._select_item)
         self.queue_panel.hot_folder_toggle_requested.connect(lambda: self.auto_print.toggle())
         self.queue_panel.selection_changed.connect(self._select_item)
+        self.queue_panel.cards_built.connect(self._queue_cards_built)
         self.queue_panel.keyboard_print.connect(self._on_keyboard_print)
         self.queue_panel.status_message.connect(
             lambda msg: self.statusBar().showMessage(msg, 4000) if msg else self.statusBar().clearMessage())
@@ -445,6 +448,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             self.toast.show_message("חלון מאפייני המדפסת כבר פתוח", "info")
             return
         proc = QProcess(self)
+        proc.finished.connect(proc.deleteLater)
         proc.finished.connect(lambda *_: (self._update_media(),
                                           self.statusBar().showMessage(f"הגדרות המדפסת עודכנו: {name}", 4000)))
         proc.errorOccurred.connect(lambda err: log.error("Printer properties (%s) failed: %s", name, err))
@@ -498,10 +502,8 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             if item.stage == Stage.QUEUED else self._BADGES[item.stage]
         # the total counter is driven by _on_succeeded (it counts magnets, incl. extra copies)
         self.queue_panel.update_item_status(item_id, badge, count_printed=0)
-        card = self.queue_panel.cards.get(item_id)
-        if card is not None:
-            card.set_printed(item.ever_printed)   # also printed in an earlier session → double Space
-            card.badge_lbl.setToolTip(item.error)
+        # also printed in an earlier session → double Space
+        self.queue_panel.set_card_info(item_id, item.ever_printed, item.error)
         gcard = self.grid.cards.get(item_id)
         if gcard is not None:
             C = ThemeColors
@@ -669,6 +671,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         item = self.queue.get(item_id)
         if item is None:
             return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)    # the full magnet: ~0.3 s, more on an old PC
         try:
             if enlarge:
                 ev = self.enlarge_view
@@ -686,6 +689,8 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             log.exception("Large preview failed for %s", item.path)
             self.toast.show_message(f"שגיאה בתצוגה: {e}", "error")
             return
+        finally:
+            QApplication.restoreOverrideCursor()
         dlg = QDialog(self)
         dlg.setWindowTitle(item.name)
         lay = QVBoxLayout(dlg)
@@ -697,6 +702,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         lbl.setPixmap(pix)
         lay.addWidget(lbl)
         dlg.exec()
+        dlg.deleteLater()        # a child of the window: kept its ~4 MB picture until the app closed
 
     def _on_slider(self, key: str, value: int, label: QLabel) -> None:
         label.setText(ltr(str(value)))
@@ -707,6 +713,15 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         self.queue_panel.setVisible(on)
         self.settings["show_live_queue"] = on
         self._set_key_filter(on)
+
+    def _queue_cards_built(self, ids: list) -> None:
+        """Live queue opened: its new cards get the thumbnails the grid already has (nothing re-rendered)."""
+        for item_id in ids:
+            gcard = self.grid.cards.get(item_id)
+            if gcard is not None and gcard._pix is not None:
+                self.queue_panel.set_thumb(item_id, gcard._pix.toImage())
+        if self.grid.selected_id in ids:
+            self.queue_panel.select(self.grid.selected_id)
 
     def _set_key_filter(self, on: bool) -> None:
         """The app-wide key filter (Space prints…) is installed only while the live queue is open: every
@@ -899,7 +914,10 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
 
     def _open_settings(self) -> None:
         mode = self.settings.get("theme_mode")
-        if SettingsDialog(self.settings, self).exec():
+        dlg = SettingsDialog(self.settings, self)
+        accepted = dlg.exec()
+        dlg.deleteLater()
+        if accepted:
             self.persist_settings("settings dialog")
             self._update_counters()
             self._refresh_preview()
@@ -1188,6 +1206,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             self._preview_live(job)
             return
         dlg = QProgressDialog("יוצר דפי הדפסה…", "", 0, max(1, len(job.photo_paths)), self)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dlg.setWindowTitle("MagnetStudio")
         dlg.setCancelButton(None)
         dlg.setMinimumDuration(300)
@@ -1412,7 +1431,8 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
                 return
             self.settings["watch_folder"] = folder
             try:
-                self._watcher = FolderWatcher(folder, lambda p: self._bridge.new_photo.emit(str(p)))
+                self._watcher = FolderWatcher(folder, lambda p: self._bridge.new_photo.emit(str(p)),
+                                              on_status=self._bridge.folder_status.emit)
                 self._watcher.start()
             except OSError as e:
                 log.error("Cannot watch folder %s: %s", folder, e)
@@ -1430,6 +1450,17 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             self.queue_panel.set_hot_folder("", active=False)
             log.info("Hot folder off")
             self.statusBar().showMessage("הדפסה אוטומטית כבויה")
+
+    def _on_folder_status(self, ok: bool) -> None:
+        """The watched folder went away (USB drive / network share) or came back."""
+        folder = self.settings.get("watch_folder", "")
+        if ok:
+            self.statusBar().showMessage(f"מאזין לתיקייה: {folder}")
+            self.toast.show_message("✓ תיקיית ה-Hot Folder זמינה שוב – ממשיך לקלוט תמונות", "success", 5000)
+        else:
+            self.toast.show_message(f"⚠ תיקיית ה-Hot Folder לא זמינה: {folder} – בדקו את הכונן / הרשת",
+                                    "error", 12000)
+            self.statusBar().showMessage("Hot Folder: התיקייה לא זמינה – ממתין שתחזור", 0)
 
     def _on_new_photo(self, path: str) -> None:
         item = self.add_photo(path, "hot")
@@ -1466,6 +1497,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         box.setDefaultButton(wait_btn)
         box.exec()
         clicked = box.clickedButton()
+        box.deleteLater()
         if clicked is wait_btn:
             self.queue.busy_changed.connect(lambda busy: busy or self.close())
             self.statusBar().showMessage("התוכנה תיסגר כשההדפסה תסתיים", 0)

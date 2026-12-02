@@ -72,3 +72,49 @@ def test_half_written_image_waits_until_complete(tmp_path):
 
 def test_vanished_file_is_not_reported(tmp_path):
     assert w._wait_until_ready(tmp_path / "gone.jpg", timeout=1) is False
+
+
+def test_safety_net_finds_files_without_a_notification(tmp_path):
+    """Lost notifications (many files at once on Windows, network drives): the periodic check reports
+    them – once. Files already in the folder when watching starts are never reported."""
+    hot = tmp_path / "hot"
+    hot.mkdir()
+    _jpeg(hot / "old.jpg")                                    # there before start → not printed
+    got = []
+    fw = w.FolderWatcher(hot, lambda p: got.append(p.name))
+    fw.start()
+    try:
+        fw._observer.stop()                                   # notifications lost from here on
+        fw._observer.join(5)
+        _jpeg(hot / "missed.jpg")
+        assert fw.sweep() == 1 and got == ["missed.jpg"]
+        assert fw._healthy(), "the dead watcher was started again"
+        assert fw.sweep() == 0 and got == ["missed.jpg"], "once"
+        _jpeg(hot / "later.jpg")                              # the restarted watcher hears it
+        assert _until(lambda: "later.jpg" in got)
+        assert "old.jpg" not in got
+    finally:
+        fw.stop()
+
+
+def test_folder_away_and_back(tmp_path):
+    """A USB drive / network share disappears for a while: status False, then True; photos that arrived
+    when it came back are picked up."""
+    import shutil
+    hot = tmp_path / "hot"
+    hot.mkdir()
+    got, status = [], []
+    fw = w.FolderWatcher(hot, lambda p: got.append(p.name), on_status=status.append)
+    fw.start()
+    try:
+        shutil.rmtree(hot)
+        fw.sweep()
+        assert status == [False]
+        hot.mkdir()
+        _jpeg(hot / "after.jpg")
+        fw.sweep()
+        assert status == [False, True]
+        assert _until(lambda: "after.jpg" in got) and got.count("after.jpg") == 1
+        assert fw._healthy()
+    finally:
+        fw.stop()

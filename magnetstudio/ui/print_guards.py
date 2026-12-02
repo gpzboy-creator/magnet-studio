@@ -46,7 +46,10 @@ class PrintGuardsMixin:
 
     def _ask_event_date(self, frame: str | None = None) -> str | None:
         dlg = EventDateDialog(self.settings.get("event_date", ""), frame, self)
-        return dlg.date() if dlg.exec() else None
+        try:
+            return dlg.date() if dlg.exec() else None
+        finally:
+            dlg.deleteLater()        # dialogs with the window as parent stay alive until deleted
 
     def _set_event_date(self, date: str) -> None:
         changed = date != self.settings.get("event_date")
@@ -93,6 +96,7 @@ class PrintGuardsMixin:
         box.setDefaultButton(new_btn or all_btn)
         box.exec()
         clicked = box.clickedButton()
+        box.deleteLater()            # asked at every print with printed photos – one leaked box each time
         return "new" if clicked is new_btn and new_btn else "all" if clicked is all_btn else None
 
     def _reprint_one(self, item_id: str, view: str) -> None:
