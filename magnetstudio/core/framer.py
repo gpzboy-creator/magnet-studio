@@ -6,7 +6,8 @@ from typing import Callable
 
 from PIL import Image, ImageOps
 
-from magnetstudio.core.image_processor import fit_to_size, load_image
+from magnetstudio.core.frame_pairs import choose_png_frame
+from magnetstudio.core.image_processor import fit_to_size, load_image, oriented_px
 from magnetstudio.core.sizes import DPI, get_size
 
 PhotoFilter = Callable[[Image.Image], Image.Image]
@@ -54,14 +55,14 @@ def _template_px(frame) -> tuple[int, int]:
             max(min(t.canvas.width, t.canvas.height) for t in variants))
 
 
-def _fit_photo(photo: Image.Image, size_key: str, border_px: int = 0) -> tuple[Image.Image, int]:
-    """Crop/resize to the print size. With a border (enlargements) the photo is fitted to the inner
-    area; the caller pads it back with `add_border` after the filter ran. → (photo, border actually used)."""
+def _fit_photo(photo: Image.Image, size_key: str, border_px: int = 0,
+               orientation: str | None = None) -> tuple[Image.Image, int]:
+    """Crop/resize to the print size (turned to `orientation`, or to the photo's). With a border
+    (enlargements) the photo is fitted to the inner area; the caller pads it back with `add_border` after
+    the filter ran. → (photo, border actually used)."""
     if border_px <= 0:
-        return fit_to_size(photo, get_size(size_key)), 0
-    w, h = get_size(size_key).size_px
-    if (photo.width > photo.height) != (w > h) and w != h:
-        w, h = h, w
+        return fit_to_size(photo, get_size(size_key), orientation=orientation), 0
+    w, h = oriented_px(get_size(size_key), photo, orientation)
     b = max(0, min(int(border_px), min(w, h) // 4))
     return ImageOps.fit(photo, (w - 2 * b, h - 2 * b), method=Image.Resampling.LANCZOS), b
 
@@ -110,15 +111,14 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
         frame = _load_template(frame_path, event_date)
         need = _template_px(frame)
         return compose_auto(frame, [load_image(p, need) for p in paths], photo_filter=photo_filter)
-    photo, border = _fit_photo(load_image(paths[0], get_size(size_key).size_px), size_key,
-                               0 if frame_path or frame_landscape else border_px)
+    photo = load_image(paths[0], get_size(size_key).size_px)
+    # PNG frames: the one of the photo's orientation – or, if there is none, the photo takes the frame's
+    frame, orient = choose_png_frame(frame_path, frame_landscape, photo.width > photo.height)
+    photo, border = _fit_photo(photo, size_key, 0 if frame else border_px, orient)
     if photo_filter:
         photo = photo_filter(photo)
     if border:
         return add_border(photo, border)
-    frame = frame_path
-    if frame_landscape and (photo.width > photo.height or not frame_path):
-        frame = frame_landscape
     return apply_frame(photo, frame)
 
 
@@ -135,23 +135,13 @@ def render_magnet_preview(photo_path: str | Path, size_key: str, frame_path: str
         out = compose_auto(frame, [photo], photo_filter=photo_filter)
     else:
         photo = load_image(photo_path, get_size(size_key).size_px, oversample=1.0)
-        photo, border = _fit_photo(photo, size_key, 0 if frame_path or frame_landscape else border_px)
+        frame, orient = choose_png_frame(frame_path, frame_landscape, photo.width > photo.height)
+        photo, border = _fit_photo(photo, size_key, 0 if frame else border_px, orient)
         if photo_filter:
             photo = photo_filter(photo)
-        frame = frame_path
-        if frame_landscape and (photo.width > photo.height or not frame_path):
-            frame = frame_landscape
         out = add_border(photo, border) if border else apply_frame(photo, frame)
     out.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
     return out
-
-
-def _oriented(size_key: str, photo: Image.Image) -> tuple[int, int]:
-    """A print size turned to the photo's orientation (the rule fit_to_size uses)."""
-    w, h = get_size(size_key).size_px
-    if (photo.width > photo.height) != (w > h) and w != h:
-        w, h = h, w
-    return w, h
 
 
 def _enlargement(photo: Image.Image, size_key: str, frame_path=None, photo_filter: PhotoFilter | None = None,
@@ -161,13 +151,13 @@ def _enlargement(photo: Image.Image, size_key: str, frame_path=None, photo_filte
     With a frame → the framed magnet scaled up as a whole – same proportions as the magnet (frame_size),
     never stretched – centred on a white print of size_key. 15x20 has the 7.5x10 proportions and is
     filled exactly; 10x15 / 13x18 keep small white margins. border_px = the minimum white margin."""
-    if not (frame_path or frame_landscape):
+    png_frame, png_orient = (None, None) if is_template(frame_path) else \
+        choose_png_frame(frame_path, frame_landscape, photo.width > photo.height)
+    if not (png_frame or is_template(frame_path)):
         fitted, border = _fit_photo(photo, size_key, border_px)
         if photo_filter:
             fitted = photo_filter(fitted)
         return add_border(fitted, border) if border else _with_dpi(fitted)
-    W, H = _oriented(size_key, photo)
-    b = max(0, min(int(border_px), min(W, H) // 4))
     if is_template(frame_path):
         from magnetstudio.core.templates import compose_auto
         magnet = compose_auto(_load_template(frame_path, event_date), [photo],
@@ -175,7 +165,11 @@ def _enlargement(photo: Image.Image, size_key: str, frame_path=None, photo_filte
         mw, mh = magnet.size
     else:
         magnet = None
-        mw, mh = _oriented(frame_size, photo)
+        mw, mh = oriented_px(get_size(frame_size), photo, png_orient)   # the frame's shape, never stretched
+    # the paper faces the way the magnet does (a portrait-only frame on a landscape photo → portrait print)
+    W, H = oriented_px(get_size(size_key), photo,
+                       "square" if mw == mh else "landscape" if mw > mh else "portrait")
+    b = max(0, min(int(border_px), min(W, H) // 4))
     scale = min((W - 2 * b) / mw, (H - 2 * b) / mh)
     bw, bh = max(1, round(mw * scale)), max(1, round(mh * scale))
     if magnet is not None:                    # template: rendered at its own size, scaled as one picture
@@ -184,10 +178,7 @@ def _enlargement(photo: Image.Image, size_key: str, frame_path=None, photo_filte
         fitted = ImageOps.fit(photo, (bw, bh), method=Image.Resampling.LANCZOS)
         if photo_filter:
             fitted = photo_filter(fitted)
-        frame = frame_path
-        if frame_landscape and (fitted.width > fitted.height or not frame_path):
-            frame = frame_landscape
-        magnet = apply_frame(fitted, frame)
+        magnet = apply_frame(fitted, png_frame)
     out = Image.new("RGB", (W, H), "white")
     out.paste(magnet, ((W - bw) // 2, (H - bh) // 2))
     return _with_dpi(out)

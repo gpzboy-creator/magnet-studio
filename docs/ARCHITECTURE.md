@@ -236,3 +236,13 @@ threads (ליבה לכל אחד, עד 4) כמה תמונות קדימה, בסד�
 500ms (ללא גידול עם מספר התמונות: 100-180ms מ-80 עד 580 תמונות), 561KB לתמונה כולל התור החי פתוח. ריצה קודמת של 33 דק'
 (לפני תיקון הקפיאות): 1,201 תמונות פעם אחת בדיוק. stress: 337KB לתמונה כשהתור החי סגור, 166MB אחרי הדפסה.
 שגיאת IndexError בפעולת "בחר דפים" בריצה הארוכה (7 פעמים, לפני תיקוני עבודה ריקה / `finish_building(0)`) לא חזרה.
+
+## מסגרת אורך / רוחב אוטומטית (2.12.2026)
+`core/frame_pairs.py` (בלי Qt): `frame_orientation` (header בלבד, cache לפי mtime; ±2% = ריבוע) · `png_pair(a, b)` ממיין שני
+קבצים לפי הכיוון האמיתי · `choose_png_frame(a, b, photo_landscape)` → (מסגרת, כיוון המגנט): של התמונה, ואם אין – של המסגרת
+הקיימת (`fit_to_size(..., orientation=)` חותך לצורה הזו; `apply_frame` לא צריך יותר למתוח) · `frame_key` מוריד מילות כיוון
+(עברית/אנגלית), אותיות בודדות P/L/V/H וגדלים (7.5x10) · `find_partner` – אותו key, כיוון הפוך, עדיפות לאותה תיקייה.
+`framer.render_magnet` / `render_magnet_preview` / `_enlargement` משתמשים בו; בהגדלה ממוסגרת הנייר פונה כמו המגנט.
+UI: `ui/frame_choice.FrameChoiceMixin` – `_on_frame_changed` (בחירה ברשימה → `_auto_partner`), `_apply_png_upload`
+(הכיוון לפי הקובץ, בן-זוג גם מתיקיית המקור – מועתק ל-`user_templates_dir`), `_clear_png_frame` (קליק ימני – רק הכיוון הזה),
+`_update_frame_chips`. ההגדרות `frame` / `frame_landscape` נשארו (תאימות) – הסלוטים לא קובעים כיוון.

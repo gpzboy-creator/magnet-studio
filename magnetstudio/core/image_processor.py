@@ -43,9 +43,24 @@ def load_image(path: str | Path, min_size: tuple[int, int] | None = None,
     return img if img.mode == "RGB" else img.convert("RGB")
 
 
-def fit_to_size(img: Image.Image, size: MagnetSize, auto_rotate: bool = True) -> Image.Image:
-    """Center-crop and resize so the image fills the magnet exactly."""
-    target_w, target_h = size.size_px
-    if auto_rotate and (img.width > img.height) != (target_w > target_h) and target_w != target_h:
-        target_w, target_h = target_h, target_w
-    return ImageOps.fit(img, (target_w, target_h), method=Image.Resampling.LANCZOS)
+def oriented_px(size: MagnetSize, img: Image.Image, orientation: str | None = None) -> tuple[int, int]:
+    """The print size turned to `orientation` ("portrait" / "landscape"), or – None / "square" – to the
+    photo's own orientation."""
+    w, h = size.size_px
+    if w == h:
+        return w, h
+    if orientation in ("portrait", "landscape"):
+        landscape = orientation == "landscape"
+    else:
+        landscape = img.width > img.height
+    return (max(w, h), min(w, h)) if landscape else (min(w, h), max(w, h))
+
+
+def fit_to_size(img: Image.Image, size: MagnetSize, auto_rotate: bool = True,
+                orientation: str | None = None) -> Image.Image:
+    """Center-crop and resize so the image fills the magnet exactly – turned to the photo's orientation,
+    or to `orientation` when the frame decides (a portrait-only frame: a landscape photo is cropped to
+    portrait rather than the frame stretched)."""
+    if not auto_rotate and orientation is None:
+        return ImageOps.fit(img, size.size_px, method=Image.Resampling.LANCZOS)
+    return ImageOps.fit(img, oriented_px(size, img, orientation), method=Image.Resampling.LANCZOS)

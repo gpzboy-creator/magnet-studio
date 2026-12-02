@@ -14,7 +14,6 @@ the print panel (incl. Gamma, driver Properties) serves both, with rows × cols 
 import datetime
 import logging
 import math
-import shutil
 import time
 import uuid
 from pathlib import Path
@@ -30,7 +29,6 @@ from magnetstudio.core.framer import render_enlargement, is_template, make_enhan
 from magnetstudio.core.layout import auto_grid, plan_grid
 from magnetstudio.core.settings import save_settings
 from magnetstudio.core.sizes import DEFAULT_ENLARGE_SIZE, ENLARGE_SIZES, MAGNET_SIZES, PAPER_SIZES, get_size
-from magnetstudio.core.templates import load_template
 from magnetstudio.core.print_history import PrintHistory
 from magnetstudio.core.print_jobs import (PageStream, clean_page_cache, discard_pages, open_page,
                                           save_print_file)
@@ -43,6 +41,7 @@ from magnetstudio.services.printer import (DRY_RUN_PRINTER, PrintJob, PrintMode,
 from magnetstudio.services.thumbnails import ThumbnailRenderer, ThumbParams
 from magnetstudio.ui.components.enlarge_view import EnlargeView
 from magnetstudio.ui.enlargements import EnlargementsMixin
+from magnetstudio.ui.frame_choice import FrameChoiceMixin, frame_files  # noqa: F401 – frame_files: re-export
 from magnetstudio.ui.print_guards import PrintGuardsMixin, printed_enlargements
 from magnetstudio.ui.components.photo_grid import PhotoGrid
 from magnetstudio.ui.components.print_panel import CONTROLS as PRINT_PANEL_CONTROLS
@@ -61,16 +60,6 @@ _DETACHED_BUILDERS: set = set()   # page builders outliving the window at close 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 
 
-def frame_files() -> list[Path]:
-    """Frames for the picker: the user's templates, then the bundled samples (user wins on a name
-    clash). JSON templates first, then ready PNG overlays."""
-    seen: dict[str, Path] = {}
-    for d in paths.template_dirs():
-        if d.is_dir():
-            for f in d.iterdir():
-                if f.suffix.lower() in (".json", ".png") and not f.name.startswith(("_", ".")):
-                    seen.setdefault(f.name, f)
-    return sorted(seen.values(), key=lambda f: (f.suffix.lower() != ".json", f.stem.lower()))
 
 class _WatcherBridge(QObject):
     """watchdog calls back on its own thread; this hops the event to the GUI thread."""
@@ -78,7 +67,7 @@ class _WatcherBridge(QObject):
     folder_status = pyqtSignal(bool)        # hot folder available / unavailable
 
 
-class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
+class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWindow):
     def __init__(self, settings: dict):
         super().__init__()
         self.settings = settings
@@ -964,114 +953,6 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         self._add_files(paths, "drop", star=self._view == "enlarge")
 
     # ================================================================ frames / designer
-    def _reload_frames(self, select: str | None = None) -> None:
-        current = select or self.frame_box.currentData() or self.settings.get("frame")
-        self.frame_box.blockSignals(True)
-        self.frame_box.clear()
-        self.frame_box.addItem("ללא מסגרת", None)
-        for f in frame_files():
-            self.frame_box.addItem(f"{'📐' if f.suffix == '.json' else '🖼'} {f.stem}", str(f))
-        idx = self.frame_box.findData(str(current)) if current else 0
-        self.frame_box.setCurrentIndex(max(0, idx))
-        self.frame_box.blockSignals(False)
-
-    def _on_frame_changed(self) -> None:
-        path = self.frame_box.currentData()
-        if path and not self._ensure_event_date(path):
-            # no event date → the frame is not applied (back to the previous one)
-            self.frame_box.blockSignals(True)
-            self.frame_box.setCurrentIndex(max(0, self.frame_box.findData(self.settings.get("frame"))
-                                               if self.settings.get("frame") else 0))
-            self.frame_box.blockSignals(False)
-            self._update_frame_chips()
-            return
-        self.settings["frame"] = path
-        if path:  # a template / frame defines its own canvas size
-            try:
-                profile = self._profile_of(path)
-                idx = self.size_box.findData(profile)
-                if idx >= 0:
-                    self.size_box.blockSignals(True)
-                    self.size_box.setCurrentIndex(idx)
-                    self.size_box.blockSignals(False)
-            except Exception as e:
-                log.exception("Cannot load frame %s", path)
-                self.toast.show_message(f"לא ניתן לטעון תבנית: {e}", "error")
-        log.info("Active frame: %s", Path(path).name if path else "none")
-        self.persist_settings("frame")
-        self._update_frame_chips()
-        self._refresh_preview()
-
-    @staticmethod
-    def _profile_of(path: str) -> str | None:
-        if is_template(path):
-            return load_template(path).canvas.profile  # same profile for both variants of a pair
-        from PIL import Image
-        with Image.open(path) as im:
-            size = im.size
-        for key, ms in MAGNET_SIZES.items():
-            if size in (ms.size_px, ms.size_px[::-1]):
-                return key
-        return None
-
-    def _update_frame_chips(self) -> None:
-        frame = self.frame_box.currentData()
-        port = bool(frame) and not is_template(frame)
-        land = bool(self.settings.get("frame_landscape")) and not is_template(frame)
-        for btn, on, name in ((self.portrait_btn, port, frame), (self.landscape_btn, land,
-                                                                   self.settings.get("frame_landscape"))):
-            btn.setChecked(on)
-            btn.setText(("✓ " if on else "") + btn.text().lstrip("✓ "))
-            btn.setToolTip((f"{Path(name).name} · " if on and name else "")
-                           + "לחיצה: בחירת PNG שקוף · קליק ימני: הסרה")
-        if hasattr(self, "grid"):
-            self._update_summary()
-
-    def _choose_png_frame(self, which: str) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "בחר מסגרת PNG (שקופה, בגודל המגנט)", "", "PNG (*.png)")
-        self._update_frame_chips()            # undo the checkable toggle if cancelled
-        if not path:
-            return
-        dest_dir = paths.user_templates_dir()
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / Path(path).name
-        if Path(path).resolve() != dest.resolve():
-            shutil.copy2(path, dest)          # keep it even if the original moves
-        if which == "portrait":
-            self._reload_frames(select=str(dest))
-            self._on_frame_changed()
-            if self.frame_box.currentData() != str(dest):        # date not given → not applied
-                return
-        else:
-            if not self._ensure_event_date(str(dest)):
-                return
-            self.settings["frame_landscape"] = str(dest)
-            self._update_frame_chips()
-            self.persist_settings("landscape frame")
-            self._refresh_preview()
-        self.toast.show_message(f"הועלתה והוחלה {'מסגרת אורך' if which == 'portrait' else 'מסגרת רוחב'}",
-                                "success")
-
-    def _clear_png_frame(self, which: str) -> None:
-        if which == "portrait":
-            self.frame_box.setCurrentIndex(0)
-        else:
-            self.settings["frame_landscape"] = None
-            self._update_frame_chips()
-            self.persist_settings("landscape frame")
-            self._refresh_preview()
-
-    def _clear_frames(self) -> None:
-        self.settings["frame_landscape"] = None
-        self.frame_box.setCurrentIndex(0)
-        self._update_frame_chips()
-        self._refresh_preview()
-
-    def set_active_frame(self, path: str) -> None:
-        """Make `path` (PNG or JSON) the overlay for the preview, prints and auto-print."""
-        self._reload_frames(select=path)
-        self._on_frame_changed()
-        self.toast.show_message(f"מסגרת פעילה: {Path(path).stem}", "success")
 
     def _open_designer(self) -> None:
         if self._designer is not None and self._designer.isVisible():

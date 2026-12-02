@@ -33,6 +33,10 @@
   (ענפי זית / צבעי מים) שחופפים מעט את שולי התמונה.
 - **זוג כיווניות:** כל מסגרת לתמונה בודדת נוצרת כ-`TemplatePair` (portrait + landscape) בקובץ JSON אחד;
   `render_magnet` / הדפסה בוחרים אוטומטית לפי כיוון התמונה מהמצלמה (אחרי סיבוב EXIF).
+  **מסגרות PNG** (`core/frame_pairs`): הכיוון נקבע לפי גודל הקובץ (לא לפי הכפתור שדרכו נטען); כל תמונה מקבלת את המסגרת
+  של הכיוון שלה; אין מסגרת לכיוון הזה → המגנט מקבל את צורת המסגרת שיש והתמונה נחתכת (לא מותחים מסגרת). בחירה / העלאה
+  מוצאת את אותו עיצוב בכיוון השני לפי שם (portrait/landscape, אורך/רוחב, _P/_L, 7.5x10/10x7.5, tall/wide…) – גם ליד
+  הקובץ המקורי (מועתק פנימה). הגדרות: `frame` = המוצגת ברשימה, `frame_landscape` = המסגרת השנייה בזוג (שם ישן).
 - **מחולל מסגרות AI:** תיאור חופשי בעברית → תבנית. Gemini Structured Output (סכמת Pydantic `FrameDesign`),
   רקע אמנותי ממודל תמונה של Gemini עם Alpha Hole Punch, ו-Fallback דטרמיניסטי מלא באופליין.
 - **גופנים:** מצורפים Heebo, Assistant, Rubik (Regular+Bold) ו-Varela Round – SIL OFL
@@ -60,6 +64,7 @@ magnetstudio/
     image_processor.py  load_image(path, min_size) – EXIF, פענוח JPEG מוקטן (≥2× ההדפסה); חיתוך לגודל היעד
     memory.py           tune_allocator() בהפעלה + release_free_memory() אחרי עבודה (Linux; no-op ב-Windows/Mac)
     framer.py           render_magnet: חיתוך → שיפור → מסגרת PNG / תבנית JSON
+    frame_pairs.py      מסגרת אורך / רוחב אוטומטית: כיוון לפי הקובץ, בחירה לפי כיוון התמונה, בלי מתיחה, find_partner לפי שם
     templates.py        מודל תבנית, JSON, רינדור Pillow
     fonts.py            רישום גופנים: סריקה, מיפוי משפחה→קובץ ל-Pillow, הורדת חבילת ברירת מחדל
     ai_enhancer.py      LUT מקומי + Gemini (enhance_local / enhance_cloud / enhance)
@@ -82,6 +87,7 @@ magnetstudio/
   ui/                   PyQt6 widgets בלבד
     main_window.py      חלון ראשי בסגנון MagnetOti: רשת תמונות + תור חי + הלוגיקה של פאנל ההדפסה; בונה PrintJob
     enlargements.py     EnlargementsMixin – הלוגיקה של מסך ההגדלות (חלק מ-MainWindow)
+    frame_choice.py     FrameChoiceMixin – בחירת מסגרת: רשימה, העלאת PNG, זוג אורך/רוחב אוטומטי, כפתורי הצ'יפים
     print_guards.py     PrintGuardsMixin – תאריך אירוע, סימוני "הודפס" + היסטוריה, שאלת הדפסה חוזרת (חלק מ-MainWindow)
     components/print_panel.py  PrintPanel – ווידג'טים של פאנל ההדפסה (אותות; החלון מחזיק את הלוגיקה)
     theme.py            ערכות בהירה/כהה (set_mode: auto/light/dark), ThemeColors, QSS, RTL גלובלי
@@ -98,7 +104,7 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
 ```
 
 ## מוסכמות
-- **MainWindow = מחלקה אחת בכמה קבצים:** `class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow)` – אותו
+- **MainWindow = מחלקה אחת בכמה קבצים:** `class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWindow)` – אותו
   אובייקט ואותו מצב; נושא חדש וגדול → mixin חדש ב-`ui/`, לא להגדיל את `main_window.py`.
 - **פונקציות גופנים רק מ-`core/fonts`** (לא דרך `core/templates` – אין שם ייצוא חוזר).
 - **שכבות:** `core/` ו-`generator/` לא מייבאים Qt (בדיקה אוכפת). `services/` – Qt בלי `QtWidgets`.
@@ -197,12 +203,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 `MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך) ·
 `MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` (רק "שמירה ל-PDF"; הבדיקות תמיד – מדפסת ברירת מחדל ב-CI נתקעת על דיאלוג).
 
-## סטטוס ומה הלאה (עודכן 2.12.2026)
+## סטטוס ומה הלאה (עודכן 2.12.2026, צהריים)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-101 בדיקות עוברות (Linux; CI – Windows ו-Mac). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+107 בדיקות עוברות (Linux; CI – Windows ו-Mac). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -244,6 +250,9 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 **הדפסה מוקדמת + יציבות ליום עבודה (2.12):** עבודה לכל דף (המדפסת מתחילה מיד), "בחר דפים" מדפיס תוך כדי בנייה,
 ספירה לפי מה שיצא באמת, רינדור על כל הליבות (דף 0.85→0.59ש' ב-2 ליבות), soak test – 1,201 תמונות בדיוק פעם אחת;
 תוקנו קפיאות שגדלו עם מספר התמונות, דיאלוגים שלא נמחקו, Hot Folder עם רשת ביטחון, עבודה ריקה, סגירה בזמן הדפסה.
+
+**אורך / רוחב אוטומטי (2.12):** מסגרות PNG נבחרות לכל תמונה לפי הכיוון שלה וגודל הקובץ (גם כשנטענו "בכפתור הלא נכון"),
+בן-הזוג בכיוון השני נמצא אוטומטית לפי השם, ובלי מתיחת מסגרת כשיש רק כיוון אחד. `ui/frame_choice.py` (mixin), 107 בדיקות.
 
 **⏸ החלטה פתוחה – "גרסה בסיסית, יציבה וחזקה" (שחר, 2.12 – "נחזור אליה אחר כך"):**
 הבסיס נשאר תמיד: תמונות → מסגרת → הדפסת דף 15x20 במדפסת המגנטים, סימון "הודפס", תאריך אירוע.
