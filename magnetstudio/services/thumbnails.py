@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from PyQt6.QtCore import QThread, pyqtSignal
@@ -15,6 +16,7 @@ from PyQt6.QtGui import QImage
 
 from magnetstudio.core.framer import render_enlargement_preview, render_magnet_preview
 from magnetstudio.core.memory import release_free_memory
+from magnetstudio.core.print_jobs import lower_thread_priority, render_threads
 
 log = logging.getLogger(__name__)
 
@@ -94,27 +96,43 @@ class ThumbnailRenderer(QThread):
             _RUNNING.add(self)
             self.start(QThread.Priority.LowPriority)
 
+    @staticmethod
+    def _render(path: str, params: ThumbParams):
+        if params.enlarge_frame_size:
+            return render_enlargement_preview(path, params.size_key, params.frame_path, params.photo_filter,
+                                              params.frame_landscape, params.border_px,
+                                              params.enlarge_frame_size, params.max_side,
+                                              params.event_date or None)
+        return render_magnet_preview(path, params.size_key, params.frame_path, params.photo_filter,
+                                     params.frame_landscape, params.max_side, params.border_px,
+                                     params.event_date or None)
+
     def run(self) -> None:
-        while True:
-            with self._lock:
-                if not self._todo and not self._stop:
-                    self._lock.wait(self.IDLE_EXIT_S)
-                if self._stop or not self._todo:
-                    release_free_memory()      # a batch of thumbnails decoded many photos (Linux pools)
-                    return
-                item_id = next(iter(self._todo))
-                gen, path, params = self._todo.pop(item_id)
-            try:
-                if params.enlarge_frame_size:
-                    img = render_enlargement_preview(path, params.size_key, params.frame_path, params.photo_filter,
-                                                     params.frame_landscape, params.border_px,
-                                                     params.enlarge_frame_size, params.max_side,
-                                                     params.event_date or None)
-                else:
-                    img = render_magnet_preview(path, params.size_key, params.frame_path, params.photo_filter,
-                                                params.frame_landscape, params.max_side, params.border_px,
-                                                params.event_date or None)
-                self.ready.emit(item_id, gen, to_qimage(img))
-            except Exception as e:  # noqa: BLE001 – a bad file must not stop the other thumbnails
-                log.warning("Thumbnail failed for %s: %s", path, e)
-                self.failed.emit(item_id, str(e))
+        # a few photos at once (render_threads – JPEG decoding runs in parallel); the signals still go out
+        # from this thread
+        n = render_threads()
+        pool = ThreadPoolExecutor(n, thread_name_prefix="thumb", initializer=lower_thread_priority) if n > 1 else None
+        try:
+            while True:
+                with self._lock:
+                    if not self._todo and not self._stop:
+                        self._lock.wait(self.IDLE_EXIT_S)
+                    if self._stop or not self._todo:
+                        release_free_memory()      # a batch of thumbnails decoded many photos (Linux pools)
+                        return
+                    batch = []
+                    while self._todo and len(batch) < n:
+                        item_id = next(iter(self._todo))
+                        batch.append((item_id, *self._todo.pop(item_id)))
+                jobs = [(item_id, gen, path, pool.submit(self._render, path, params) if pool else None, params)
+                        for item_id, gen, path, params in batch]
+                for item_id, gen, path, fut, params in jobs:
+                    try:
+                        img = fut.result() if fut is not None else self._render(path, params)
+                        self.ready.emit(item_id, gen, to_qimage(img))
+                    except Exception as e:  # noqa: BLE001 – a bad file must not stop the other thumbnails
+                        log.warning("Thumbnail failed for %s: %s", path, e)
+                        self.failed.emit(item_id, str(e))
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=False, cancel_futures=True)

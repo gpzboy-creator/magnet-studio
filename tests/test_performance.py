@@ -429,3 +429,29 @@ def test_page_stream_and_owner_prediction(tmp_path):
     actual = [ids for _, ids in job.iter_pages()]
     assert job.predict_page_owners(len(actual)) == actual
     assert job.predict_page_owners(2, {0: ["x"]})[0] == ["x"]
+
+
+def test_parallel_render_same_pages_in_order(tmp_path, monkeypatch):
+    """Magnets rendered by several threads: the pages are byte-identical to one-at-a-time, the order and
+    the owners are the same, an unreadable photo is still skipped in its place."""
+    from magnetstudio.core.print_jobs import PrintJob, PrintMode, render_threads
+    paths = _photos(tmp_path, 9)
+    Path(paths[4]).write_bytes(b"broken")
+    tpl = str(Path(__file__).resolve().parents[1] / "magnetstudio/assets/templates/sample_olive_7.5x10.json")
+
+    def pages(threads):
+        monkeypatch.setenv("MAGNETSTUDIO_RENDER_THREADS", str(threads))
+        assert render_threads() == threads
+        job = PrintJob(mode=PrintMode.SHEET, printer_name="x", photo_paths=paths, magnet_size="7.5x10",
+                       frame_path=tpl, photo_copies=[1, 2, 1, 1, 1, 3, 1, 1, 1], event_date="1.1.2026",
+                       layout_opts={"rows": 2, "cols": 2}, tag=",".join("abcdefghi"))
+        out = [(np.asarray(p).tobytes(), ids) for p, ids in job.iter_pages()]
+        return out, dict(job.skipped)
+
+    one, skipped1 = pages(1)
+    four, skipped4 = pages(4)
+    assert skipped1 == skipped4 and list(skipped1) == [4]
+    assert [ids for _, ids in one] == [ids for _, ids in four]
+    assert all(a == b for (a, _), (b, _) in zip(one, four, strict=True)), "identical pages"
+    monkeypatch.delenv("MAGNETSTUDIO_RENDER_THREADS")
+    assert 1 <= render_threads() <= 4
