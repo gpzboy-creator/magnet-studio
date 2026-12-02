@@ -49,6 +49,7 @@ launcher/               MagnetStudio.bat / .command – מפעיל שמוריד 
 .devcontainer/          Codespaces: התוכנה בענן בלשונית דפדפן (live.py, setup.sh, start.sh, LIVE.md)
 packaging/              magnetstudio.spec + build.py (PyInstaller) + launcher.py + ensure_env.py
 tools/stress_test.py    מבחן עומס: מהירות, זיכרון, דליפות, קפיאות UI (גם --old-pc) – PASS/FAIL מול מחשב ישן
+tools/soak_test.py      יום אירוע מכווץ (Hot Folder + הכול ביחד): כל תמונה בדיוק פעם אחת, זיכרון/threads/קבצים/קפיאות
 magnetstudio/
   __init__.py           __version__ + טעינת FriBiDi (לפני Pillow)
   _native.py            FriBiDi מצורף → libraqm של Pillow פעיל ב-Windows/Mac (ניקוד עברי במקום הנכון)
@@ -57,14 +58,15 @@ magnetstudio/
   core/                 Python טהור – בלי Qt
     sizes.py            גדלים והמרות ס"מ↔פיקסלים
     image_processor.py  load_image(path, min_size) – EXIF, פענוח JPEG מוקטן (≥2× ההדפסה); חיתוך לגודל היעד
-    memory.py           release_free_memory() – malloc_trim אחרי עבודה גדולה (Linux; no-op ב-Windows/Mac)
+    memory.py           tune_allocator() בהפעלה + release_free_memory() אחרי עבודה (Linux; no-op ב-Windows/Mac)
     framer.py           render_magnet: חיתוך → שיפור → מסגרת PNG / תבנית JSON
     templates.py        מודל תבנית, JSON, רינדור Pillow
     fonts.py            רישום גופנים: סריקה, מיפוי משפחה→קובץ ל-Pillow, הורדת חבילת ברירת מחדל
     ai_enhancer.py      LUT מקומי + Gemini (enhance_local / enhance_cloud / enhance)
     layout.py           פריסת A4 (best-fit)
-    print_jobs.py       PrintJob (iter_pages – בנייה בזרם, skipped), PrintMode, build_pages, PageFile, save_print_file
-    watcher.py          מעקב תיקייה (watchdog): created + moved, כל קובץ פעם אחת, מחכה שהתמונה שלמה
+    print_jobs.py       PrintJob (iter_pages – בנייה בזרם על כמה ליבות, skipped, sent_owners), PageStream, PageFile
+    watcher.py          מעקב תיקייה (watchdog): created + moved, כל קובץ פעם אחת, מחכה שהתמונה שלמה; סריקה כל 10ש'
+                        (התראות שאבדו), הפעלה מחדש של watcher מת, on_status כשהתיקייה לא זמינה
     print_history.py    מה הודפס בעבר (גם בין הפעלות): נתיב+גודל+זמן שינוי → מגנטים / הגדלות
     settings.py         הגדרות: שמירה אטומית, טעינה בטוחה
     secrets.py          מפתח Gemini ב-keychain (keyring) + Fallback
@@ -83,7 +85,7 @@ magnetstudio/
     print_guards.py     PrintGuardsMixin – תאריך אירוע, סימוני "הודפס" + היסטוריה, שאלת הדפסה חוזרת (חלק מ-MainWindow)
     components/print_panel.py  PrintPanel – ווידג'טים של פאנל ההדפסה (אותות; החלון מחזיק את הלוגיקה)
     theme.py            ערכות בהירה/כהה (set_mode: auto/light/dark), ThemeColors, QSS, RTL גלובלי
-    widgets.py          ltr(), make_thumb()
+    widgets.py          ltr(), fit_thumb(), pil_to_pixmap()
     components/photo_grid.py   PhotoGrid + PhotoCard (מגנט מוגמר, ☆, תג, − n +)
     components/enlarge_view.py EnlargeView – מסך "הגדלות" (תמונות בכוכב: גודל, מסגרת כן/לא, שוליים, התחל מ1/0, איפוס)
     components/queue_panel.py  QueuePanel (התור החי, "⚡ תור חי") + QueueCardWidget + ReprintGuard
@@ -121,6 +123,14 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
   `ThumbnailRenderer`. תמונות ממוזערות בגודל המוצג (`PhotoGrid.thumb_px`). "בחר דפים" – דפים בדיסק (`PageFile`,
   `job.scratch_dir`, נמחק בסוף) והחלון שלו נפתח לפני שהדפים מוכנים. Event filter ברמת האפליקציה – רק כשהתור החי פתוח. אחרי שינוי שנוגע במהירות/זיכרון:
   `python tools/stress_test.py` (+ `--old-pc` ב-Linux).
+- **הדפסה מוקדמת וספירה:** במדפסת אמיתית כל דף = עבודת הדפסה (`printer.SPLIT_PRINTER_JOBS`). "בחר דפים" → "הדפס" יוצא מיד
+  (`PageStream`; הבנייה עד הדף האחרון שנבחר). נספר רק מה שיצא: `job.sent_owners`/`sent_pages` (ה-Worker); עבודה שנעצרה
+  באמצע → `queue.job_partial` → `_on_partial` (סימון, מונה, היסטוריה). Fake workers בבדיקות משאירים `sent_owners=None`.
+- **רינדור על כמה ליבות:** `PrintJob._rendered` / `ThumbnailRenderer` – `render_threads()` (עד 4, `MAGNETSTUDIO_RENDER_THREADS`).
+  מה שרץ ב-`_render_one` חייב להיות thread-safe (Pillow לתמונות נפרדות כן; טקסט FreeType רץ תחת ה-GIL).
+- **עבודה רציפה:** דיאלוג עם החלון כהורה → `deleteLater()` אחרי `exec()` (אחרת נשאר עד סגירת התוכנה). כרטיסי התור החי
+  נבנים רק כשהוא פתוח (`build_pending`; מידע לכרטיס – `set_card_info`). ב-`PhotoGrid` – `SetMinimumSize` (בלי "סערת resize").
+  אחרי שינוי בזרימות האירוע: `python tools/soak_test.py`.
 - **תמונה שלא נקראת באצווה** (פגומה / חתוכה / חסרה) – מדולגת (`PrintJob.skipped`), השאר מודפסות; הכרטיס FAILED עם סיבה,
   לא נספר ולא נרשם בהיסטוריה. תמונה בודדת שנכשלת – העבודה נכשלת.
 - תבנית – שכבות: רקע → שכבות z<0 → חלונות תמונה (שקופים) → שכבות z≥0 → קרדיט צלם
@@ -187,12 +197,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 `MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך) ·
 `MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` (רק "שמירה ל-PDF"; הבדיקות תמיד – מדפסת ברירת מחדל ב-CI נתקעת על דיאלוג).
 
-## סטטוס ומה הלאה (עודכן 1.12.2026, לילה)
+## סטטוס ומה הלאה (עודכן 2.12.2026)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-88 בדיקות עוברות (Linux; CI – Windows ו-Mac). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+101 בדיקות עוברות (Linux; CI – Windows ו-Mac). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -231,8 +241,13 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 **תצוגה מקדימה חיה (1.12, לילה):** "בחר דפים…" נפתח מיד (0.07ש' במקום לחכות לכל הדפים) והדפים מופיעים כשהם מוכנים;
 "הדפס" מוקדם מחכה רק לדפים שנבחרו, והבנייה נעצרת כשהחלון נסגר (`MainWindow._preview_live`). 88 בדיקות.
 
+**הדפסה מוקדמת + יציבות ליום עבודה (2.12):** עבודה לכל דף (המדפסת מתחילה מיד), "בחר דפים" מדפיס תוך כדי בנייה,
+ספירה לפי מה שיצא באמת, רינדור על כל הליבות (דף 0.85→0.59ש' ב-2 ליבות), soak test – 1,201 תמונות בדיוק פעם אחת;
+תוקנו קפיאות שגדלו עם מספר התמונות, דיאלוגים שלא נמחקו, Hot Folder עם רשת ביטחון, עבודה ריקה, סגירה בזמן הדפסה.
+
 **הבא בתור (הצעות):**
-0. שחר: להריץ `python tools/stress_test.py` על המחשב של האירועים (Windows) ולשלוח את הסיכום.
+0. שחר: להריץ `python tools/stress_test.py` ו-`python tools/soak_test.py` על המחשב של האירועים (Windows) ולשלוח סיכום.
+   במדפסת האמיתית: לוודא שהדפסה מתחילה מיד (עבודה לכל דף) ושתור ההדפסה של Windows מסודר.
    להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
    10x15 (2 בדף). לבדוק ש-Gamma באמת מתקן את ההדפסה מול MagnetOti (אותו ערך → אותה תוצאה?).
 1. ~~ניקוד עברי ב-Windows/Mac~~ – תוקן 1.12: הסיבה הייתה ש-libraqm של Pillow כבוי בלי FriBiDi (הניקוד זז, לא נחתך).

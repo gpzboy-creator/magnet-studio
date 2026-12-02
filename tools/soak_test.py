@@ -125,7 +125,9 @@ def main() -> int:
                 fn()
                 stats["actions"][name] = stats["actions"].get(name, 0) + 1
             except Exception as e:  # noqa: BLE001
+                import traceback
                 stats["errors"].append(f"{name}: {e!r}")
+                print(f"ACTION ERROR {name}:\n{traceback.format_exc()}", flush=True)
         return run
 
     def arrive():

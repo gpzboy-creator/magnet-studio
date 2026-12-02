@@ -299,6 +299,13 @@ def test_preview_dialog_print_goes_at_once_jpeg_waits(qapp):
         dlg2.finish_building(2)
         assert len(dlg2.tiles) == 2 and not dlg2.building and dlg2.print_btn.isEnabled()
         dlg2.deleteLater()
+        dlg3 = PrintPreviewDialog([], [], {}, total=2)          # the builder ended with no page at all
+        dlg3.finish_building(0)
+        assert not dlg3.tiles and not dlg3.print_btn.isEnabled()
+        dlg3._select([0])
+        dlg3._finish("print")
+        assert dlg3.result() == 0, "nothing to print – nothing accepted"
+        dlg3.deleteLater()
     finally:
         dlg.deleteLater()
 

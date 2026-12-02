@@ -333,7 +333,7 @@ class PrintPreviewDialog(QDialog):
     def finish_building(self, n_pages: int) -> None:
         """All pages built. Fewer than estimated (unreadable photos skipped) → the extra placeholders go."""
         self.building = False
-        if 0 < n_pages < len(self.tiles):
+        if n_pages < len(self.tiles):            # also 0: no placeholder may stay printable
             for t in self.tiles[n_pages:]:
                 t.setParent(None)
                 t.deleteLater()
