@@ -88,6 +88,7 @@ class PrintQueueController(QObject):
     progress = pyqtSignal(int, int)         # pages done, total (0, 0 = rendering)
     job_succeeded = pyqtSignal(str, int)    # worker message, magnets printed
     job_failed = pyqtSignal(str)            # error message
+    job_partial = pyqtSignal(int)           # a failed / cancelled job still printed pages (magnets on them)
     printer_unavailable = pyqtSignal(str)   # printer name – the window should refresh its list
 
     def __init__(self, job_factory: JobFactory, total_printed: int = 0, *,
@@ -130,6 +131,8 @@ class PrintQueueController(QObject):
 
     @staticmethod
     def _copies_in(job: PrintJob, item: QueueItem) -> int:
+        if job.sent_owners is not None:            # the worker recorded what really went out
+            return job.sent_owners.count(item.id)
         ids = job.tag.split(",")
         if job.photo_copies and item.id in ids:
             idx = ids.index(item.id)
@@ -241,8 +244,24 @@ class PrintQueueController(QObject):
     def _finish_item(self, ok: bool, error: str = "") -> None:
         job = self.active_job
         skipped = set(job.skipped_ids()) if job is not None else set()
+        tracked = job is not None and job.sent_owners is not None
         for item in self.items_of(job):
             item.jobs_open = max(0, item.jobs_open - 1)
+            if tracked:
+                n = self._copies_in(job, item)
+                if n:                              # on paper – even if the job stopped later
+                    item.copies_printed += n
+                    self._set_stage(item, Stage.QUEUED if item.jobs_open else Stage.PRINTED)
+                elif item.id in skipped:
+                    idx = job.tag.split(",").index(item.id) if item.id in job.tag.split(",") else -1
+                    self._set_stage(item, Stage.FAILED,
+                                    job.skipped.get(idx, "הקובץ אינו תמונה תקינה") + " – לא הודפס")
+                elif not ok:
+                    self._set_stage(item, Stage.FAILED, error)
+                else:                              # not on the pages that printed (e.g. not chosen)
+                    self._set_stage(item, Stage.QUEUED if item.jobs_open else
+                                    Stage.PRINTED if item.copies_printed else Stage.INCOMING)
+                continue
             if ok and item.id in skipped:          # the others printed; this photo could not be read
                 idx = job.tag.split(",").index(item.id)
                 self._set_stage(item, Stage.FAILED, job.skipped.get(idx, "הקובץ אינו תמונה תקינה") + " – לא הודפס")
@@ -252,19 +271,36 @@ class PrintQueueController(QObject):
             else:
                 self._set_stage(item, Stage.FAILED, error)
 
-    def _on_succeeded(self, msg: str) -> None:
-        job = self.active_job
-        # enlargements are photos, not magnets – they count as printed sheets only (the window does that)
-        n = job.magnet_count() - job.skipped_copies() if job is not None and job.kind == "magnet" else 0
+    @staticmethod
+    def printed_magnets(job: PrintJob | None) -> int:
+        """Magnets of a job that are on paper (enlargements are photos, not magnets: 0)."""
+        if job is None or job.kind != "magnet":
+            return 0
+        if job.sent_owners is not None:
+            return len(job.sent_owners)
+        return job.magnet_count() - job.skipped_copies()
+
+    def _count(self, job: PrintJob | None) -> int:
+        n = self.printed_magnets(job)
         self.session_printed += n
         self.total_printed += n
+        if n:
+            log.info("Counter: +%d → total %d (session %d)", n, self.total_printed, self.session_printed)
+        return n
+
+    def _on_succeeded(self, msg: str) -> None:
+        # enlargements count as printed sheets only (the window does that)
+        n = self._count(self.active_job)
         self._finish_item(True)
-        log.info("Counter: +%d → total %d (session %d)", n, self.total_printed, self.session_printed)
         self.job_succeeded.emit(msg, n)
 
     def _on_failed(self, msg: str) -> None:
+        job = self.active_job
+        n = self._count(job) if job is not None and job.sent_owners else 0   # pages that went out before
         self._finish_item(False, msg)
         self.job_failed.emit(msg)
+        if job is not None and job.sent_pages:
+            self.job_partial.emit(n)
 
     # ---------------------------------------------------------------- shutdown
     @property

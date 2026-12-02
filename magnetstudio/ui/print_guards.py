@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+from collections import Counter
+
 import logging
 
 from PyQt6.QtWidgets import QMessageBox
@@ -124,6 +126,9 @@ class PrintGuardsMixin:
 
 
 def printed_enlargements(job: PrintJob) -> dict[str, int]:
-    """Enlargement copies per card that really printed (skipped unreadable photos left out)."""
+    """Enlargement copies per card that really printed (skipped unreadable photos left out; a job stopped
+    half-way – only the pages that went out, from job.sent_owners)."""
+    if job.sent_owners is not None:
+        return dict(Counter(o for o in job.sent_owners if o))
     skipped = set(job.skipped_ids())
     return {i: n for i, n in (job.meta.get("counts") or {}).items() if i not in skipped}

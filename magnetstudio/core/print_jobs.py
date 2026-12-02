@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+import threading
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -86,6 +87,44 @@ def unreadable_reason(e: BaseException) -> str:
     if "truncated" in str(e):
         return "הקובץ חתוך (לא הועתק עד הסוף)"
     return "הקובץ אינו תמונה תקינה"
+
+
+class PageStream:
+    """Pages handed from the preview's page builder to a print job while they are still being built:
+    "Print" in the preview starts at once and the printer gets page 3 as soon as it exists. Thread-safe
+    (builder thread puts, print worker waits). close() when the builder ends – a page never put is then
+    never coming."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._pages: dict[int, tuple] = {}
+        self._closed = False
+
+    def put(self, index: int, page, owners) -> None:
+        with self._cond:
+            self._pages[index] = (page, list(owners))
+            self._cond.notify_all()
+
+    def close(self) -> None:
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def wait(self, index: int, cancelled=None, timeout: float | None = None):
+        """→ (page, owners), or None when it will never come (closed / cancelled / timeout)."""
+        end = None if timeout is None else time.monotonic() + timeout
+        with self._cond:
+            while index not in self._pages and not self._closed:
+                if cancelled is not None and cancelled():
+                    return None
+                if end is not None and time.monotonic() >= end:
+                    return None
+                self._cond.wait(0.2)
+            return self._pages.get(index)
 
 
 @dataclass
@@ -182,6 +221,15 @@ class PrintJob:
     # one bad photo is skipped and the others print (it used to stop the job half-way, with the pages
     # before it already printed but nothing marked as printed)
     skipped: dict = field(default_factory=dict)
+    # pages_ready: card ids on each page (images[i]), or a PageStream the page builder is still filling –
+    # the print starts while the later pages are being built (page_indices = which of its pages)
+    page_owners: list = field(default_factory=list)
+    stream: "PageStream | None" = None
+    page_indices: list = field(default_factory=list)
+    # filled by the print worker: card id of every magnet on a page that really went out, and how many
+    # pages. A job stopped half-way (cancel, error) counts what printed – not nothing, not everything.
+    sent_owners: list | None = None
+    sent_pages: int = 0
 
     def _copies_for(self, i: int) -> int:
         if self.photo_copies:
@@ -219,16 +267,23 @@ class PrintJob:
                              frame_landscape=self.frame_landscape_path, border_px=self.border_px,
                              event_date=self.event_date or None)
 
-    def iter_pages(self, progress=None):
+    def iter_pages(self, progress=None, cancelled=None):
         """Finished printer pages one at a time → (page, card ids of the magnets on it).
 
         Streams: each magnet is rendered once, placed on its page, and dropped when the page is full –
         memory stays at about one page instead of every magnet of the event (100 photos took ~800 MB).
         Pages are filled in the same order as build_pages(render_images()), so the result is identical.
-        progress(photos done, photos total)."""
+        progress(photos done, photos total). cancelled() → True stops waiting for a page still being built."""
+        if self.pages_ready and self.stream is not None:
+            for i in self.page_indices:          # pages of the preview – waits for the ones still being built
+                got = self.stream.wait(i, cancelled)
+                if got is None:                  # the builder ended without it (fewer pages / failed / cancel)
+                    return
+                yield open_page(got[0]), list(got[1])
+            return
         if self.pages_ready:
-            for page in self.images:
-                yield open_page(page), []        # PageFile pages are read from disk one at a time
+            for i, page in enumerate(self.images):
+                yield open_page(page), (self.page_owners[i] if i < len(self.page_owners) else [])
             return
         from magnetstudio.core.framer import is_template
         if is_template(self.frame_path) and not self.photo_copies and len(self.photo_paths) > 1:
@@ -274,17 +329,32 @@ class PrintJob:
         elif per is None and self.skipped:           # every photo was unreadable – nothing to print
             raise PrintError("אף תמונה לא נקראה – " + next(iter(self.skipped.values())))
 
-    def page_count(self) -> int:
-        """Pages this job will print (for progress; exact for sheets / thermal)."""
-        if self.pages_ready:
-            return len(self.images)
+    def per_page(self) -> int:
+        """Magnets on a full page of this job."""
         from magnetstudio.core.sizes import get_size
         try:
             px = get_size(self.magnet_size).size_px
         except ValueError:
             px = None
-        per = max(1, magnets_per_page(self.mode, px, **self.layout_opts))
-        return -(-(self.magnet_count() - self.skipped_copies()) // per)
+        return max(1, magnets_per_page(self.mode, px, **self.layout_opts))
+
+    def page_count(self) -> int:
+        """Pages this job will print (for progress; exact for sheets / thermal)."""
+        if self.pages_ready:
+            return len(self.page_indices) if self.stream is not None else len(self.images)
+        return -(-(self.magnet_count() - self.skipped_copies()) // self.per_page())
+
+    def predict_page_owners(self, n_pages: int, known: dict | None = None) -> list[list[str]]:
+        """Card ids on each page as iter_pages lays them out – pages already built as they are (`known`),
+        the rest from the same sequence (photo order × copies, unreadable photos left out). Used to mark
+        the cards of a preview job whose later pages are still being built; the counting itself uses
+        sent_owners (what really printed)."""
+        known = known or {}
+        ids = list(self.meta.get("ids") or (self.tag.split(",") if self.tag else []))
+        seq = [ids[i] if i < len(ids) else "" for i in range(len(self.photo_paths)) if i not in self.skipped
+               for _ in range(self._copies_for(i))]
+        per = self.per_page()
+        return [list(known[k]) if k in known else seq[k * per:(k + 1) * per] for k in range(n_pages)]
 
     def render_images(self) -> list[Image.Image]:
         if self.pages_ready:

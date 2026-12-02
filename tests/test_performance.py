@@ -265,24 +265,32 @@ def test_live_preview_opens_before_pages_are_built(qapp, tmp_path, monkeypatch):
         win.close()
 
 
-def test_preview_waits_for_chosen_pages(qapp):
-    """Print pressed before the chosen pages exist → waits ("מדפיס כשהדפים מוכנים"), then goes by itself."""
+def test_preview_dialog_print_goes_at_once_jpeg_waits(qapp):
+    """Print with pages still being built → accepted at once (the job takes them as they come).
+    JPEG needs the files → waits for the chosen pages, then goes by itself."""
     from PIL import Image as PILImage
 
     from magnetstudio.ui.print_preview import PrintPreviewDialog
+    page = PILImage.new("RGB", (600, 800), "white")
     dlg = PrintPreviewDialog([], [], {"size_mm": (152, 203)}, total=3)
     try:
         assert len(dlg.tiles) == 3 and not any(t.ready for t in dlg.tiles) and dlg.building
-        dlg._select([1])
+        assert "מתחיל מיד" in dlg.print_btn.text()
         dlg._finish("print")
-        assert dlg.result() == 0 and dlg._pending == "print" and not dlg.print_btn.isEnabled()
+        assert dlg.result() == 1 and dlg.action == "print", "print does not wait for the pages"
+    finally:
+        dlg.deleteLater()
+    dlg = PrintPreviewDialog([], [], {"size_mm": (152, 203)}, total=3)
+    try:
+        dlg._select([1])
+        dlg._finish("jpeg")
+        assert dlg.result() == 0 and dlg._pending == "jpeg" and not dlg.print_btn.isEnabled()
         assert "כשהדפים מוכנים" in dlg.print_btn.text()
-        page = PILImage.new("RGB", (600, 800), "white")
         dlg.add_page(0, page, ["a"])
         _wait(lambda: False, 0.2)
         assert dlg.result() == 0, "page 2 is still missing"
         dlg.add_page(1, page, ["b", "c"])
-        assert _wait(lambda: dlg.result() == 1, 5) and dlg.action == "print"
+        assert _wait(lambda: dlg.result() == 1, 5) and dlg.action == "jpeg"
         assert dlg.selected_owners() == ["b", "c"]
         # fewer pages than estimated (an unreadable photo skipped) → extra placeholders removed
         dlg2 = PrintPreviewDialog([], [], {}, total=3)
@@ -293,3 +301,131 @@ def test_preview_waits_for_chosen_pages(qapp):
         dlg2.deleteLater()
     finally:
         dlg.deleteLater()
+
+
+def _slow_render(monkeypatch, secs=0.12) -> list:
+    """Rendering takes time, like 24 MP photos on an old computer – makes the overlap measurable.
+    → list of the times each magnet finished rendering."""
+    from magnetstudio.core.print_jobs import PrintJob
+    real = PrintJob._render_one
+    done = []
+
+    def slow(self, i, path):
+        time.sleep(secs)
+        out = real(self, i, path)
+        done.append(time.monotonic())
+        return out
+    monkeypatch.setattr(PrintJob, "_render_one", slow)
+    return done
+
+
+def test_preview_print_starts_before_pages_are_built(qapp, tmp_path, monkeypatch):
+    """"Print" in the preview with nothing built yet: page 1 reaches the printer while the last pages are
+    still being built – and every page comes out, once, with the right cards counted."""
+    import magnetstudio.ui.main_window as mw
+    from magnetstudio.services import printer
+    from magnetstudio.ui.print_preview import PrintPreviewDialog
+    monkeypatch.setattr(printer, "SPLIT_PDF_JOBS", True)          # a PDF per page, like a spool job per page
+    rendered = _slow_render(monkeypatch)
+    times = {"sent": []}
+
+    class PrintAtOnce(PrintPreviewDialog):
+        def exec(self):
+            assert not any(t.ready for t in self.tiles)
+            self._finish("print")                                  # nothing built yet
+            return self.result()
+
+    monkeypatch.setattr(mw, "PrintPreviewDialog", PrintAtOnce)
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 1})
+    try:
+        items = [win.add_photo(p, "manual", select=False) for p in _photos(tmp_path, 16)]       # 4 pages
+        assert _wait(lambda: not win.thumbs.isRunning(), 30)
+        rendered.clear()
+        win.queue.progress.connect(lambda d, t: d and times["sent"].append(time.monotonic()))
+        win._print_all("preview")
+        assert _wait(lambda: win._builder is None and not win.queue.is_busy and win.queue.active_job is None, 90)
+        pdfs = sorted((tmp_path / "out").glob("*.pdf"))
+        assert len(pdfs) == 4, pdfs
+        assert len(times["sent"]) == 4
+        assert len(rendered) == 16
+        assert times["sent"][0] < rendered[-1], "page 1 printed before the last magnet was rendered"
+        assert all(i.copies_printed == 1 for i in items) and win.queue.session_printed == 16
+        from magnetstudio import paths
+        assert not any(paths.page_cache_dir().glob("*/*.png")), "pages deleted after printing"
+    finally:
+        win.close()
+
+
+def test_print_button_sends_each_page_as_its_own_job(tmp_path):
+    """Real printers: a spool job per page – page 1 is closed (printable) before page 2 is built."""
+    from PIL import Image as PILImage
+
+    from magnetstudio.core.print_jobs import PrintMode
+    from magnetstudio.services.printer import print_pages
+    pdf = tmp_path / "job.pdf"
+    seen = []
+
+    def pages():
+        for k in range(3):
+            if k:
+                assert (tmp_path / "job_001.pdf").stat().st_size > 0, "page 1 already closed"
+            yield PILImage.new("RGB", (1772, 2362), (k * 80, 10, 10))
+
+    n = print_pages(pages(), PrintMode.SHEET, None, pdf, total=3, split_jobs=True,
+                    on_sent=lambda i: seen.append((i, (tmp_path / f"job_{i + 1:03d}.pdf").exists())))
+    assert n == 3 and seen == [(0, True), (1, True), (2, True)]
+    # one PDF document: counted only once it is closed (aborted → nothing counted)
+    seen.clear()
+    print_pages(pages_list := [PILImage.new("RGB", (600, 800))] * 2, PrintMode.SHEET, None, tmp_path / "one.pdf",
+                on_sent=seen.append, split_jobs=False)
+    assert seen == [0, 1] and len(pages_list) == 2
+    seen.clear()
+    print_pages([PILImage.new("RGB", (600, 800))] * 3, PrintMode.SHEET, None, tmp_path / "ab.pdf",
+                on_sent=seen.append, split_jobs=False, should_cancel=lambda: len(seen) >= 0 and True)
+    assert seen == []
+
+
+def test_cancel_midway_counts_the_pages_that_printed(qapp, tmp_path, monkeypatch):
+    """A job stopped after page 1: those 4 magnets are on paper → marked printed, counted, in the history
+    (they used to be FAILED and uncounted → printed twice later). The rest: not printed."""
+    from magnetstudio.services import printer
+    from magnetstudio.services.print_queue import Stage
+    monkeypatch.setattr(printer, "SPLIT_PDF_JOBS", True)
+    _slow_render(monkeypatch)
+    win = _window({"output_folder": str(tmp_path / "out"), "start_copies": 1})
+    try:
+        items = [win.add_photo(p, "manual", select=False) for p in _photos(tmp_path, 12)]        # 3 pages
+        assert _wait(lambda: not win.thumbs.isRunning(), 30)
+        win.queue.progress.connect(lambda d, t: d == 1 and win.queue.worker and win.queue.worker.cancel())
+        before = win.queue.total_printed
+        win._print_all("print")
+        assert _wait(lambda: not win.queue.is_busy and win.queue.active_job is None, 60)
+        printed = [i for i in items if i.copies_printed]
+        assert len(printed) == 4 and all(i.stage == Stage.PRINTED for i in printed)
+        assert all(i.stage == Stage.FAILED for i in items if not i.copies_printed)
+        assert win.queue.total_printed - before == 4
+        assert all(win.history.count(i.path) == 1 for i in printed)
+        assert sum(win.history.count(i.path) for i in items) == 4
+        assert len(list((tmp_path / "out").glob("*.pdf"))) == 1
+    finally:
+        win.close()
+
+
+def test_page_stream_and_owner_prediction(tmp_path):
+    import threading
+
+    from magnetstudio.core.print_jobs import PageStream, PrintJob, PrintMode
+    st = PageStream()
+    threading.Timer(0.2, lambda: st.put(0, "p0", ["a"])).start()
+    assert st.wait(0) == ("p0", ["a"])
+    assert st.wait(1, timeout=0.3) is None
+    assert st.wait(1, cancelled=lambda: True) is None
+    st.close()
+    assert st.wait(5) is None, "closed: a page never put never comes"
+    # the predicted card ids per page are what iter_pages really lays out
+    paths = _photos(tmp_path, 5)
+    job = PrintJob(mode=PrintMode.SHEET, printer_name="x", photo_paths=paths, magnet_size="7.5x10",
+                   photo_copies=[1, 3, 0, 2, 1], layout_opts={"rows": 2, "cols": 2}, tag="a,b,c,d,e")
+    actual = [ids for _, ids in job.iter_pages()]
+    assert job.predict_page_owners(len(actual)) == actual
+    assert job.predict_page_owners(2, {0: ["x"]})[0] == ["x"]

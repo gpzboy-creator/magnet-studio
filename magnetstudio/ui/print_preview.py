@@ -3,7 +3,9 @@ exclude it, select all / clear all, or type pages ("1,3,5-7"); zoom; a summary �
 pages or save them as JPEG files. ("🖨 הדפס" in the main window prints every page without this dialog.)
 
 Live: the dialog opens at once with a placeholder per page (total=…); the pages arrive one by one while they
-are built (add_page / finish_building). "Print" before the chosen pages are ready waits for just those."""
+are built (add_page / finish_building). "Print" goes at once – the print job takes the chosen pages from
+the builder as they are finished (PageStream), so the printer starts on page 1 while the rest are built.
+"JPEG" waits for the chosen pages."""
 from __future__ import annotations
 
 from PIL import Image, ImageOps
@@ -426,20 +428,23 @@ class PrintPreviewDialog(QDialog):
         self._pending = None
         self.jpeg_btn.setEnabled(n > 0)
         self.print_btn.setText("בחרו לפחות דף אחד" if not n else
-                               "🖨  הדפס דף 1" if n == 1 else f"🖨  הדפס {n} דפים")
+                               ("🖨  הדפס דף 1" if n == 1 else f"🖨  הדפס {n} דפים")
+                               + ("  (מתחיל מיד)" if missing else ""))
+        self.print_btn.setToolTip("הדפים שעדיין בהכנה יישלחו למדפסת ברגע שיהיו מוכנים" if missing else "")
         self.print_btn.setEnabled(n > 0)
 
     def _finish(self, action: str) -> None:
         if not self.selected_indices():
             return
         self._pending = action
-        if self._missing():                       # wait – _update goes on when the last chosen page arrives
+        if action == "jpeg" and self._missing():  # files need the pages – wait for the chosen ones
             self._update()
             return
         self._go()
 
     def _go(self) -> None:
-        if self._pending is None or self._missing() or not self.selected_indices() or self.result():
+        if (self._pending is None or not self.selected_indices() or self.result()
+                or (self._pending == "jpeg" and self._missing())):
             return
         self.action, self._pending = self._pending, None
         self.accept()

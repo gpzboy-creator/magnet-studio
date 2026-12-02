@@ -159,14 +159,35 @@ def orient_like(page: Image.Image, first: Image.Image) -> Image.Image:
     return page.transpose(Image.Transpose.ROTATE_90)
 
 
+# Real printers get every page as its own spool job: the printer starts on page 1 while page 2 is still
+# being built, whatever the driver / spooler setting ("start printing after the last page is spooled"
+# held a 75-page sheet job – and its ~1 GB spool file – until the end). A job stopped half-way also leaves
+# exactly the finished pages printed. The PDF test target stays one file.
+SPLIT_PRINTER_JOBS = True
+SPLIT_PDF_JOBS = False        # tests: a PDF per page (name_001.pdf …) to see the per-page behaviour
+
+
+def _draw_page(painter: QPainter, page, first) -> None:
+    qimg = _pil_to_qimage(orient_like(page, first))
+    target = QRectF(painter.viewport())
+    # keep aspect ratio, center on the page
+    scale = min(target.width() / qimg.width(), target.height() / qimg.height())
+    w, h = qimg.width() * scale, qimg.height() * scale
+    painter.drawImage(QRectF(target.x() + (target.width() - w) / 2,
+                             target.y() + (target.height() - h) / 2, w, h), qimg)
+
+
 def print_pages(pages, mode: PrintMode, printer_name: str | None = None,
                 pdf_path: str | Path | None = None, job_name: str = "MagnetStudio",
-                progress=None, should_cancel=None, total: int | None = None) -> int:
+                progress=None, should_cancel=None, total: int | None = None,
+                on_sent=None, split_jobs: bool | None = None) -> int:
     """Render pages to a system printer or to a PDF file. Returns pages printed.
 
     pages: a list, or an iterator that builds them one at a time (PrintJob.iter_pages – the whole event
     is never in memory at once); total = expected count for progress when it is an iterator.
-    progress(done, total) and should_cancel() are optional callbacks.
+    progress(done, total), should_cancel() and on_sent(page index) are optional callbacks – on_sent runs
+    once a page is handed over for good (its own spool job closed / drawn into the PDF).
+    split_jobs: a spool job per page (default: real printers yes, PDF no).
     """
     it = iter(pages)
     first = next(it, None)
@@ -176,32 +197,61 @@ def print_pages(pages, mode: PrintMode, printer_name: str | None = None,
     pdf = Path(pdf_path) if pdf_path else None
     if pdf:
         pdf.parent.mkdir(parents=True, exist_ok=True)
-    printer = _make_printer(printer_name, pdf, job_name)
-    printer.setPageLayout(_page_layout_for(first, mode, None if pdf else printer_name))
+    if split_jobs is None:
+        split_jobs = SPLIT_PDF_JOBS if pdf else SPLIT_PRINTER_JOBS
+    split = split_jobs
+    layout = _page_layout_for(first, mode, None if pdf else printer_name)
+    done = 0
 
+    def sent(i: int, final: bool = True) -> None:
+        nonlocal done
+        done += 1
+        if on_sent and final:
+            on_sent(i)
+        if progress:
+            progress(done, max(total, done))
+
+    if split:
+        for i, page in enumerate(itertools.chain([first], it)):
+            if should_cancel and should_cancel():
+                break                        # pages already sent stay sent – the rest is not started
+            name = job_name if total == 1 else f"{job_name} ({i + 1}/{max(total, i + 1)})"
+            out = pdf.with_name(f"{pdf.stem}_{i + 1:03d}{pdf.suffix}") if pdf else None
+            printer = _make_printer(printer_name, out, name)
+            printer.setPageLayout(layout)
+            painter = QPainter()
+            if not painter.begin(printer):
+                raise PrintError("לא ניתן להתחיל הדפסה – בדוק שהמדפסת מחוברת ופנויה")
+            try:
+                _draw_page(painter, page, first)
+            finally:
+                painter.end()                # closes this page's spool job → it can print now
+            sent(i)
+        return done
+
+    # one document: its pages exist only once it is closed – they count as sent (on_sent) at the end,
+    # and not at all when it was aborted / failed
+    printer = _make_printer(printer_name, pdf, job_name)
+    printer.setPageLayout(layout)
     painter = QPainter()
     if not painter.begin(printer):
         raise PrintError("לא ניתן להתחיל הדפסה – בדוק שהמדפסת מחוברת ופנויה")
-    done = 0
+    aborted = False
     try:
         for i, page in enumerate(itertools.chain([first], it)):
             if should_cancel and should_cancel():
                 printer.abort()
+                aborted = True
                 break
             if i > 0 and not printer.newPage():
                 raise PrintError("המדפסת דחתה עמוד חדש")
-            qimg = _pil_to_qimage(orient_like(page, first))
-            target = QRectF(painter.viewport())
-            # keep aspect ratio, center on the page
-            scale = min(target.width() / qimg.width(), target.height() / qimg.height())
-            w, h = qimg.width() * scale, qimg.height() * scale
-            painter.drawImage(QRectF(target.x() + (target.width() - w) / 2,
-                                     target.y() + (target.height() - h) / 2, w, h), qimg)
-            done += 1
-            if progress:
-                progress(done, max(total, done))
+            _draw_page(painter, page, first)
+            sent(i, final=False)
     finally:
         painter.end()  # always release the printer / spool handle
+    if on_sent and not aborted:
+        for i in range(done):
+            on_sent(i)
     return done
 
 
@@ -247,8 +297,21 @@ class PrintWorker(QThread):
             if not is_printer_available(job.printer_name):
                 raise PrintError(f"המדפסת '{job.printer_name}' לא זמינה")
             self.status.emit("מכין עמודים…")
-            # pages are built one by one while printing (PrintJob.iter_pages) – not all in memory
-            pages = (page for page, _ in job.iter_pages())
+            # pages are built one by one while printing (PrintJob.iter_pages) – not all in memory; the
+            # card ids of every page that went out are recorded (job.sent_owners) – a job stopped
+            # half-way counts exactly what printed
+            job.sent_owners, job.sent_pages = [], 0
+            owners: list[list[str]] = []
+
+            def pages():
+                for page, ids in job.iter_pages(cancelled=lambda: self._cancel):
+                    owners.append(ids)
+                    yield page
+
+            def on_sent(i: int) -> None:
+                job.sent_owners.extend(o for o in owners[i] if o)
+                job.sent_pages += 1
+
             total = job.page_count()
             self.progress.emit(0, total)
 
@@ -259,9 +322,9 @@ class PrintWorker(QThread):
             else:
                 self.status.emit(f"שולח ל-{job.printer_name}…")
 
-            done = print_pages(pages, job.mode, job.printer_name, pdf, job.job_name,
+            done = print_pages(pages(), job.mode, job.printer_name, pdf, job.job_name,
                                progress=lambda d, t: self.progress.emit(d, t),
-                               should_cancel=lambda: self._cancel, total=total)
+                               should_cancel=lambda: self._cancel, total=total, on_sent=on_sent)
             secs = time.perf_counter() - t0
             if self._cancel:
                 log.warning("Print cancelled %s", self._describe())

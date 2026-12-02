@@ -32,7 +32,8 @@ from magnetstudio.core.settings import save_settings
 from magnetstudio.core.sizes import DEFAULT_ENLARGE_SIZE, ENLARGE_SIZES, MAGNET_SIZES, PAPER_SIZES, get_size
 from magnetstudio.core.templates import load_template
 from magnetstudio.core.print_history import PrintHistory
-from magnetstudio.core.print_jobs import clean_page_cache, discard_pages, open_page, save_print_file
+from magnetstudio.core.print_jobs import (PageStream, clean_page_cache, discard_pages, open_page,
+                                          save_print_file)
 from magnetstudio.core.watcher import FolderWatcher
 from magnetstudio.services.print_queue import PrintQueueController, QueueItem, Stage
 from magnetstudio.services.page_builder import PageBuilder
@@ -486,6 +487,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         q.progress.connect(self._on_progress)
         q.job_succeeded.connect(self._on_succeeded)
         q.job_failed.connect(self._on_failed)
+        q.job_partial.connect(self._on_partial)
         q.printer_unavailable.connect(lambda _name: self._refresh_printers())
 
     def _show_item(self, item_id: str) -> None:
@@ -1242,7 +1244,8 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             if state["closed"] and state["built"] and not state["queued"]:
                 discard_pages(scratch)
 
-        builder = PageBuilder(job, self, spill_dir=scratch)
+        stream = PageStream()                    # "Print" in the dialog: the job takes pages from here as built
+        builder = PageBuilder(job, self, spill_dir=scratch, stream=stream)
         dlg = PrintPreviewDialog([], [], self._preview_info(job), self, total=job.page_count())
 
         def page_ready(i, page, ids) -> None:
@@ -1277,28 +1280,37 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         self._builder = builder
         self._set_print_buttons(False)
         builder.start(QThread.Priority.LowPriority)      # the window first (see print_queue._start_next)
+        keep_building = False
         try:
             ok = dlg.exec()
-        finally:
             state["closed"] = True
-            builder.cancel()                     # the chosen pages are built – the rest is not needed
-        try:
             if ok and dlg.action == "jpeg":
                 self._save_pages_jpeg(dlg.selected_pages())
             elif ok:
-                state["queued"] = self._submit_pages(job, dlg.selected_pages(), dlg.selected_owners(),
-                                                     len(dlg.selected_indices()))
+                state["queued"] = keep_building = self._submit_stream(job, dlg, stream)
         finally:
+            state["closed"] = True
+            if keep_building:                    # build up to the last chosen page – the job is waiting on it
+                builder.stop_after(max(dlg.selected_indices()))
+            else:
+                builder.cancel()                 # nothing more is needed
             dlg.deleteLater()
             maybe_discard()
 
-    def _submit_pages(self, job: PrintJob, pages: list, sel_owners: list[str], n_pages: int) -> bool:
-        """Queue finished pages; copies are counted per card from the magnets on those pages."""
-        ids = list(dict.fromkeys(o for o in sel_owners if o))
+    def _submit_stream(self, job: PrintJob, dlg, stream: PageStream) -> bool:
+        """Print the chosen preview pages now: those ready go to the printer at once, the others as soon
+        as the builder finishes them (PrintJob.stream). The cards are marked from the pages' owners –
+        built pages as they are, the rest predicted (same layout order); what is counted as printed is what
+        really went out (job.sent_owners)."""
+        sel = dlg.selected_indices()
+        known = {i: dlg.owners[i] for i in sel if dlg.pages[i] is not None}
+        predicted = job.predict_page_owners(max(sel) + 1, known)
+        sel_owners = [o for i in sel for o in predicted[i] if o]
+        ids = list(dict.fromkeys(sel_owners))
         counts = [sel_owners.count(i) for i in ids]
         enlarge = job.kind == "enlarge"
-        pjob = PrintJob(mode=job.mode, printer_name=job.printer_name, images=list(pages),
-                        pages_ready=True, magnets=len(sel_owners), tag="" if enlarge else ",".join(ids),
+        pjob = PrintJob(mode=job.mode, printer_name=job.printer_name, pages_ready=True, stream=stream,
+                        page_indices=list(sel), magnets=len(sel_owners), tag="" if enlarge else ",".join(ids),
                         photo_copies=counts, out_dir=job.out_dir, kind=job.kind,
                         meta={"counts": dict(zip(ids, counts, strict=True)), "ids": ids} if enlarge else {},
                         job_name=job.job_name, layout_opts=job.layout_opts, scratch_dir=job.scratch_dir)
@@ -1306,7 +1318,9 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
             self.toast.show_message("חלק מהתמונות כבר בהדפסה עכשיו – הדפים לא נשלחו שוב", "info", 4000)
             return False
         what = "הגדלות" if enlarge else "מגנטים"
-        self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} {what} · {n_pages} דפים", 5000)
+        waiting = sum(1 for i in sel if dlg.pages[i] is None)
+        self.statusBar().showMessage(f"נשלח להדפסה: {len(sel_owners)} {what} · {len(sel)} דפים"
+                                     + (f" ({waiting} עוד בהכנה – יודפסו כשיהיו מוכנים)" if waiting else ""), 8000)
         return True
 
     def _save_pages_jpeg(self, pages: list) -> None:
@@ -1338,10 +1352,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
         if job is not None:
             # pages actually printed (a preview job may hold a partial selection); copies stay on the
             # cards like in MagnetOti – the card badge shows "הודפס ×n"
-            self._count_sheets(job.page_count())
-            if job.kind == "enlarge":
-                self._mark_enlargements_printed(printed_enlargements(job))
-            self._record_history(job)
+            self._account_printed(job)
             self._warn_skipped(job)
         self.settings["print_count_total"] = self.queue.total_printed
         self.queue_panel.increment_print_counter(magnets)
@@ -1362,6 +1373,27 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, QMainWindow):
                                 "error", 9000)
         log.warning("Batch printed without %d unreadable photo(s): %s", len(names), ", ".join(names))
 
+
+    def _account_printed(self, job: PrintJob) -> None:
+        """Pages / enlargements / history of what this job put on paper."""
+        self._count_sheets(job.sent_pages if job.sent_owners is not None else job.page_count())
+        if job.kind == "enlarge":
+            self._mark_enlargements_printed(printed_enlargements(job))
+        self._record_history(job)
+
+    def _on_partial(self, magnets: int) -> None:
+        """A job stopped half-way (cancelled / error) after some pages went out: those are printed –
+        marked, counted and in the history, so they are not printed twice by mistake."""
+        job = self.queue.active_job
+        if job is None:
+            return
+        self._account_printed(job)
+        self.settings["print_count_total"] = self.queue.total_printed
+        self.queue_panel.increment_print_counter(magnets)
+        self.persist_settings("partial print")
+        self.toast.show_message(f"ההדפסה נעצרה אחרי {job.sent_pages} דפים – הדפים שיצאו סומנו כמודפסים",
+                                "error", 8000)
+        log.warning("Job stopped after %d page(s), %d magnet(s) printed", job.sent_pages, magnets)
 
     def _on_failed(self, msg: str) -> None:
         self.statusBar().showMessage(msg, 8000)
