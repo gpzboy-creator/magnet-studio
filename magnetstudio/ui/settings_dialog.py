@@ -1,4 +1,6 @@
-"""Settings dialog: enhancer preset and optional Gemini cloud styles."""
+"""Settings dialog: enhancer preset and optional Gemini cloud styles, logs / data folders, support file."""
+from pathlib import Path
+
 from PyQt6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLabel,
                              QLineEdit, QPushButton)
 
@@ -71,6 +73,11 @@ class SettingsDialog(QDialog):
         data_btn.setToolTip(str(paths.data_dir()))
         data_btn.clicked.connect(lambda: self._open_dir(paths.data_dir()))
         form.addRow("נתונים", data_btn)
+        support_btn = QPushButton("📦 קובץ לתמיכה")
+        support_btn.setToolTip("שומר בשולחן העבודה קובץ ZIP עם הלוגים, ההגדרות (בלי מפתחות) ופרטי המערכת –\n"
+                               "לשלוח כשמשהו לא עבד באירוע")
+        support_btn.clicked.connect(self._support_file)
+        form.addRow("תמיכה", support_btn)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self._save)
@@ -87,6 +94,30 @@ class SettingsDialog(QDialog):
     @classmethod
     def _open_logs(cls):
         cls._open_dir(paths.log_dir())
+
+    def _support_file(self) -> None:
+        """Logs + settings (no secrets) + versions + printers → a ZIP on the Desktop, and the folder opens."""
+        from PyQt6.QtCore import PYQT_VERSION_STR, QT_VERSION_STR, QStandardPaths
+        from PyQt6.QtWidgets import QApplication, QMessageBox
+
+        from magnetstudio.core.support import make_support_bundle
+        from magnetstudio.services.printer import get_available_printers
+        desktop = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+        screen = QApplication.primaryScreen()
+        extra = {"qt": QT_VERSION_STR, "pyqt": PYQT_VERSION_STR,
+                 "printers": get_available_printers(include_dry_run=False),
+                 "screen": f"{screen.size().width()}x{screen.size().height()} @{screen.devicePixelRatio():g}"
+                 if screen else ""}
+        try:
+            out = make_support_bundle(Path(desktop or paths.documents_dir()), extra)
+        except OSError as e:
+            QMessageBox.warning(self, "קובץ לתמיכה", f"לא ניתן לשמור: {e}")
+            return
+        self._open_dir(out.parent)
+        box = QMessageBox(QMessageBox.Icon.Information, "קובץ לתמיכה",
+                          f"נשמר:\n{out}\n\nאפשר לשלוח אותו כמו שהוא (וואטסאפ / מייל).", parent=self)
+        box.exec()
+        box.deleteLater()
 
     def _save(self):
         self.settings.update(theme_mode=self.theme_mode.currentData(), cost_per_sheet=self.cost.value(),

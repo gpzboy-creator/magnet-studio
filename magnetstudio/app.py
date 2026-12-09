@@ -5,6 +5,7 @@ import signal
 import sys
 
 from PyQt6.QtCore import QTimer, QtMsgType, qInstallMessageHandler
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication
 
 from magnetstudio import __version__
@@ -93,8 +94,18 @@ def main() -> int:
     install_exception_hooks(show_error)
     qInstallMessageHandler(_qt_message_handler)
 
+    if sys.platform == "win32":                 # taskbar: MagnetStudio's own icon, not python's
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Gpzboy.MagnetStudio")
+        except Exception:  # noqa: BLE001 – cosmetic
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName("MagnetStudio")
+    app.setApplicationVersion(__version__)
+    icon = paths.UI_ICONS_DIR / "app_icon.png"
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
     _install_signal_handlers(app)
     _setup_fonts(app)
     settings = _prepare_user_data()

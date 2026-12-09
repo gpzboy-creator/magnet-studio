@@ -47,11 +47,13 @@
 ```
 pyproject.toml          חבילה, תלויות ([ai] אופציונלי, [dev] לבדיקות/בנייה), pytest
 AGENTS.md               כניסה לסוכנים אחרים → מפנה לכאן
-docs/                   ARCHITECTURE.md · JOURNAL.md (יומן) · screenshots/ · history/ (גרסאות CLAUDE.md, מפרטי AI Studio)
+docs/                   ARCHITECTURE.md · JOURNAL.md (יומן) · FIELD-TEST.md (רשימת בדיקת שטח) · screenshots/ · history/
 run.bat / run.command / run.sh   הרצה מהריפו בלי התקנה (.venv מקומית)
 launcher/               MagnetStudio.bat / .command – מפעיל שמוריד את ה-build האחרון מהשחרור ומפעיל
 .devcontainer/          Codespaces: התוכנה בענן בלשונית דפדפן (live.py, setup.sh, start.sh, LIVE.md)
 packaging/              magnetstudio.spec + build.py (PyInstaller) + launcher.py + ensure_env.py
+                        installer.iss (Inno Setup – התקנה ל-Windows) · icons/ + make_icon.py (האייקון) ·
+                        constraints.txt (גרסאות הספריות הנעולות – מה שהבדיקות עברו איתו)
 tools/stress_test.py    מבחן עומס: מהירות, זיכרון, דליפות, קפיאות UI (גם --old-pc) – PASS/FAIL מול מחשב ישן
 tools/soak_test.py      יום אירוע מכווץ (Hot Folder + הכול ביחד): כל תמונה בדיוק פעם אחת, זיכרון/threads/קבצים/קפיאות
 magnetstudio/
@@ -77,6 +79,7 @@ magnetstudio/
     secrets.py          מפתח Gemini ב-keychain (keyring) + Fallback
     migrate.py          העתקה חד-פעמית מהמבנה הישן (config/, assets/ בתוך הריפו)
     applog.py           לוג מתחלף + hooks לחריגות
+    support.py          "📦 קובץ לתמיכה": ZIP עם לוגים, הגדרות (בלי מפתחות), גרסאות, מדפסות
   generator/            מחולל מסגרות (בלי Qt): parse · colors · layout · styles · ornaments · presets · ai · pipeline
   services/             Qt בלי widgets
     print_queue.py      PrintQueueController + Stage + QueueItem – כל מצב התור
@@ -186,6 +189,11 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
   ו-keyring בזיכרון לכל בדיקה. חלון שנוצר בבדיקה נסגר ב-`close()` (לא `hide()` – ה-eventFilter נשאר).
   `QApplication.instance() or QApplication(...)` – אף פעם לא שני QApplication.
 - **Git:** commit לכל שלב לוגי, הודעה באנגלית (שורת סיכום + נקודות). הבדיקות חייבות לעבור לפני commit.
+- **גרסאות ספריות נעולות:** `packaging/constraints.txt` – CI (בנייה + בדיקות) ו-`ensure_env.py` מתקינים רק אותן. לעדכן
+  ספרייה = לשנות שם ולתת ל-CI להחליט. `pip install -e ".[ai,dev]" -c packaging/constraints.txt`.
+- **גרסה ושחרור:** `magnetstudio.__version__` (PEP 440, למשל `1.0.0b1`) → exe Properties, "Apps & features", DMG.
+  כל push ל-main → "latest" (מתקין + DMG + zip). גרסה קבועה לבדיקה: `git tag v<ver> && git push origin v<ver>` → דף
+  שחרור משלה. ה-CI מתקין את ה-Setup על Windows נקי, מריץ, ומסיר (נתוני משתמש נשארים) – לפני כל פרסום.
 
 ## הרצה, בדיקות, בנייה
 **הרצה ישירות מהריפו (בלי התקנה):** לחיצה כפולה על `run.bat` (Windows) / `run.command` (Mac) / `./run.sh` (Linux).
@@ -203,12 +211,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 `MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך) ·
 `MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` (רק "שמירה ל-PDF"; הבדיקות תמיד – מדפסת ברירת מחדל ב-CI נתקעת על דיאלוג).
 
-## סטטוס ומה הלאה (עודכן 2.12.2026, צהריים)
+## סטטוס ומה הלאה (עודכן 9.12.2026)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-107 בדיקות עוברות (Linux; CI – Windows ו-Mac). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+109 בדיקות עוברות (Linux; CI – Windows ו-Mac). גרסה **1.0.0b1** – לבדיקת שטח. הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -225,7 +233,7 @@ python packaging/build.py                               # → dist/MagnetStudio/
 "התחל מ1/מ0" · גודל מדיה מהדרייבר (158×206) · כמויות נשארות אחרי הדפסה. 41 בדיקות עוברות.
 
 **1.12:** השחרור "latest" תוקן (נשאר בלי קובץ Windows אחרי שגיאת 500); ההעלאה ב-CI עם ניסיונות חוזרים.
-**⚠️ הריפו ציבורי** (כולל טלפון בקרדיט) – שחר צריך להפוך לפרטי ב-Settings › Danger Zone.
+~~הריפו ציבורי~~ – פרטי (נבדק 9.12).
 
 **מ-MagnetOti (1.12):** מסך "★ הגדלות" (תמונות בכוכב, 7.5x10/10x15/13x18/15x20, עובי מסגרת, התחל מ1/0, איפוס, גרירה) ·
 Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מדפסת" (Windows: printui /e). 48 בדיקות עוברות.
@@ -254,6 +262,9 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 **אורך / רוחב אוטומטי (2.12):** מסגרות PNG נבחרות לכל תמונה לפי הכיוון שלה וגודל הקובץ (גם כשנטענו "בכפתור הלא נכון"),
 בן-הזוג בכיוון השני נמצא אוטומטית לפי השם, ובלי מתיחת מסגרת כשיש רק כיוון אחד. `ui/frame_choice.py` (mixin), 107 בדיקות.
 
+**גרסה להתקנה – בדיקת שטח (9.12):** 1.0.0b1 · מתקין Windows (Inno Setup, בלי מנהל, עברית, קיצורי דרך, הסרה; שדרוג שומר
+נתונים) + DMG ל-Mac · אייקון · ספריות נעולות · "📦 קובץ לתמיכה" · `docs/FIELD-TEST.md`. ה-CI בודק את המתקין עצמו.
+
 **⏸ החלטה פתוחה – "גרסה בסיסית, יציבה וחזקה" (שחר, 2.12 – "נחזור אליה אחר כך"):**
 הבסיס נשאר תמיד: תמונות → מסגרת → הדפסת דף 15x20 במדפסת המגנטים, סימון "הודפס", תאריך אירוע.
 לשאול את שחר: (1) אילו יכולות נוספות נשארות גלויות – Hot Folder · בחר דפים (תצוגה מקדימה / JPEG) · הגדלות ·
@@ -261,7 +272,8 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 מוסתר ולא נמחק, חוזר במתג אחד) ולא מחיקה מהקוד. לא להתחיל לפני תשובה.
 
 **הבא בתור (הצעות):**
-0. שחר: להריץ `python tools/stress_test.py` ו-`python tools/soak_test.py` על המחשב של האירועים (Windows) ולשלוח סיכום.
+0. **בדיקת שטח של 1.0.0b1 לפי `docs/FIELD-TEST.md`** – שחר; תקלות → "📦 קובץ לתמיכה".
+   שחר: להריץ `python tools/stress_test.py` ו-`python tools/soak_test.py` על המחשב של האירועים (Windows) ולשלוח סיכום.
    במדפסת האמיתית: לוודא שהדפסה מתחילה מיד (עבודה לכל דף) ושתור ההדפסה של Windows מסודר.
    להדפיס דף אמיתי ב-CP-D80DW (לוודא 158×206 וגבולות), לנסות "מאפייני מדפסת" ב-Windows, ולהדפיס דף הגדלות
    10x15 (2 בדף). לבדוק ש-Gamma באמת מתקן את ההדפסה מול MagnetOti (אותו ערך → אותה תוצאה?).
@@ -269,7 +281,8 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
    FriBiDi מצורף ונטען לפני Pillow. CI ירוק ב-Windows, Mac ו-Linux (49 בדיקות).
 2. לפתוח את התצוגה החיה ב-Codespaces בפעם הראשונה ולוודא שעולה (setup.sh לא נבדק ב-Codespaces אמיתי; הקלדה בעברית ב-noVNC).
    אחר כך: להריץ על Windows/Mac אמיתי ולבדוק עם מדפסת אמיתית באירוע ניסיון.
-3. אייקון לאפליקציה (`.ico` / `.icns`) + חתימה (macOS notarization) + installer (Inno Setup / DMG).
+3. ~~אייקון + installer~~ (9.12). נשאר: חתימה דיגיטלית (Windows – תעודת code signing; macOS – notarization) כדי
+   שלא תופיע אזהרת "Windows protected your PC".
 5. מבנה: ~~לוגיקת ההגדלות~~ (enlargements.py) · נשאר: זרימת ההדפסה (`_print_all`…`_submit_pages`) ל-mixin משלה;
    לפצל את `designer.py` (1,095 שורות); לאחד סגנון ייבוא (ruff I) בפרויקט.
 4. ~~בדיקות חוסמות~~ – 1.12: השחרור "latest" מתפרסם רק אם הבדיקות ב-Windows עברו (Mac – מדווח, לא חוסם).

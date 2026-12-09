@@ -22,3 +22,5 @@ Thumbs.db
 
 # Codespaces live preview
 test-photos/
+packaging/_version_info.txt
+.coverage

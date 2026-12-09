@@ -30,10 +30,14 @@ exe = EXE(
     exclude_binaries=True,
     name=APP,
     console=False,                              # GUI app: no terminal window on Windows
-    icon=None,
+    icon=str(ROOT / "packaging" / "icons" / ("MagnetStudio.icns" if sys.platform == "darwin" else "MagnetStudio.ico")),
+    version=str(ROOT / "packaging" / "_version_info.txt") if sys.platform == "win32" else None,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name=APP)
 
 if sys.platform == "darwin":
+    from magnetstudio import __version__
     app = BUNDLE(coll, name=f"{APP}.app", bundle_identifier="com.gpzboy.magnetstudio",
-                 info_plist={"NSHighResolutionCapable": True, "LSApplicationCategoryType": "public.app-category.photography"})
+                 icon=str(ROOT / "packaging" / "icons" / "MagnetStudio.icns"), version=__version__,
+                 info_plist={"NSHighResolutionCapable": True, "LSApplicationCategoryType": "public.app-category.photography",
+                             "CFBundleShortVersionString": __version__, "CFBundleDisplayName": "MagnetStudio"})

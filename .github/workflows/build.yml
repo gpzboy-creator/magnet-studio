@@ -1,10 +1,14 @@
 # Builds the desktop app on Windows and macOS on every push to main, runs the tests there,
 # and publishes the downloads to one fixed release: .../releases/tag/latest
+# A version tag (git tag v1.0.0b1 && git push --tags) also gets its own release page with the same files –
+# a fixed version for field tests that "latest" never overwrites.
+# Downloads: Windows installer (MagnetStudio-Setup-Windows.exe), macOS DMG, portable zips (the launcher uses them).
 name: Build app
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -22,9 +26,9 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            asset: MagnetStudio-Windows.zip
+            artifact: windows
           - os: macos-latest            # Apple Silicon (M1/M2/M3/M4)
-            asset: MagnetStudio-macOS-AppleSilicon.zip
+            artifact: macos
     runs-on: ${{ matrix.os }}
     env:
       QT_QPA_PLATFORM: offscreen
@@ -35,20 +39,81 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install
-        run: python -m pip install -e ".[ai,dev]"
+        run: python -m pip install -e ".[ai,dev]" -c packaging/constraints.txt   # pinned: what the tests passed with
       - name: Build (PyInstaller)
         run: python packaging/build.py
-      - name: Package (Windows)
+      - name: Version
+        id: ver
+        shell: bash
+        run: |
+          v=$(python -c "import magnetstudio; print(magnetstudio.__version__)")
+          n=$(python -c "import sys; sys.path.insert(0, 'packaging'); import build; print('.'.join(map(str, build.version_tuple('$v'))))")
+          echo "version=$v" >> "$GITHUB_OUTPUT"; echo "numeric=$n" >> "$GITHUB_OUTPUT"; echo "MagnetStudio $v ($n)"
+
+      # ---------------- Windows: portable zip + installer, then the installer is tried for real
+      - name: Package (Windows zip)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/MagnetStudio -DestinationPath ${{ matrix.asset }}
-      - name: Package (macOS)
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Compress-Archive -Path dist/MagnetStudio -DestinationPath out/MagnetStudio-Windows.zip
+      - name: Installer (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp "/DMyAppVersion=${{ steps.ver.outputs.version }}" "/DMyNumVersion=${{ steps.ver.outputs.numeric }}" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Copy-Item dist\MagnetStudio-Setup-Windows.exe out\
+      - name: Try the installer – install, run, uninstall (a clean Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MAGNETSTUDIO_EXIT_AFTER_MS: "6000"
+          MAGNETSTUDIO_NO_SYSTEM_PRINTERS: "1"
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "Magnet Studio Install"
+          $env:MAGNETSTUDIO_HOME = Join-Path $env:RUNNER_TEMP "ms_home_installed"
+          $p = Start-Process out\MagnetStudio-Setup-Windows.exe -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/MERGETASKS=!desktopicon',"/DIR=`"$dir`""
+          if ($p.ExitCode -ne 0) { throw "installer exit $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\MagnetStudio.exe")) { throw "MagnetStudio.exe not installed" }
+          $lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\MagnetStudio.lnk"
+          if (-not (Test-Path $lnk)) { throw "no Start menu shortcut" }
+          $a = Start-Process "$dir\MagnetStudio.exe" -Wait -PassThru
+          $log = Get-Content "$env:MAGNETSTUDIO_HOME\logs\magnetstudio.log" -Raw
+          Write-Output $log
+          if ($a.ExitCode -ne 0 -or $log -notmatch "exiting \(code 0\)") { throw "installed app did not start and exit cleanly" }
+          if ($log -notmatch "Hebrew shaping: raqm") { throw "Hebrew shaping is not raqm in the installed app" }
+          $u = Start-Process "$dir\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          # the uninstaller hands over to a copy of itself in %TEMP% and returns at once – wait for the files
+          for ($i = 0; $i -lt 60 -and (Test-Path "$dir\MagnetStudio.exe"); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path "$dir\MagnetStudio.exe") { throw "uninstall left MagnetStudio.exe" }
+          if (-not (Test-Path "$env:MAGNETSTUDIO_HOME\config\settings.json")) { throw "uninstall removed the user's data" }
+          Write-Output "installer OK: install → run → uninstall (user data kept)"
+
+      # ---------------- macOS: zip (launcher) + DMG, and the built app is started once
+      - name: Package (macOS zip + DMG)
         if: runner.os == 'macOS'
-        run: ditto -c -k --sequesterRsrc --keepParent dist/MagnetStudio.app ${{ matrix.asset }}
+        run: |
+          mkdir -p out dmg
+          ditto -c -k --sequesterRsrc --keepParent dist/MagnetStudio.app out/MagnetStudio-macOS-AppleSilicon.zip
+          cp -R dist/MagnetStudio.app dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "MagnetStudio ${{ steps.ver.outputs.version }}" -srcfolder dmg -ov -format UDZO out/MagnetStudio-macOS.dmg
+      - name: Try the built app (macOS)
+        if: runner.os == 'macOS'
+        env:
+          MAGNETSTUDIO_EXIT_AFTER_MS: "6000"
+          MAGNETSTUDIO_NO_SYSTEM_PRINTERS: "1"
+        run: |
+          export MAGNETSTUDIO_HOME="$RUNNER_TEMP/ms_home_built"
+          dist/MagnetStudio.app/Contents/MacOS/MagnetStudio
+          grep "exiting (code 0)" "$MAGNETSTUDIO_HOME/logs/magnetstudio.log"
+          grep "Hebrew shaping: raqm" "$MAGNETSTUDIO_HOME/logs/magnetstudio.log"
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
+          name: ${{ matrix.artifact }}
+          path: out/*
           retention-days: 14
 
   # Tests gate the release: a new download is published only when the Windows tests pass (Shahar's event
@@ -76,7 +141,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install
-        run: python -m pip install -e ".[ai,dev]" pytest-timeout
+        run: python -m pip install -e ".[ai,dev]" pytest-timeout -c packaging/constraints.txt
       - name: Tests (a stuck test fails after 4 min with a traceback)
         run: python -m pytest -v --timeout=240 -o faulthandler_timeout=230
 
@@ -121,7 +186,12 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           ls -la assets
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            exit 0                                  # a version tag gets its own release (next step), not "latest"
+          fi
           cat > notes.md <<'NOTES'
+          **התקנה רגילה (מומלץ):** Windows – MagnetStudio-Setup-Windows.exe · Mac – MagnetStudio-macOS.dmg.
+
           **הכי נוח – מפעיל שמתעדכן לבד:** MagnetStudio-Launcher-Windows.zip / MagnetStudio-Launcher-macOS.zip.
           לחלץ לתיקייה קבועה וללחוץ לחיצה כפולה בכל פעם: בודק עדכון, מוריד אם יש, ומפעיל. בלי אינטרנט – מפעיל את הגרסה שכבר יש.
 
@@ -140,11 +210,44 @@ jobs:
             --title "MagnetStudio – גרסה אחרונה (build ${{ github.run_number }})" --notes-file notes.md
           # GitHub sometimes answers 500 while replacing an asset – retry each file so the
           # release never stays half-empty (the launcher needs MagnetStudio-Windows.zip).
-          for f in assets/*.zip; do
+          for f in assets/*.zip assets/*.exe assets/*.dmg; do
+            [ -e "$f" ] || continue
             for attempt in 1 2 3 4 5; do
               if gh release upload latest "$f" --repo "$REPO" --clobber; then break; fi
               if [ "$attempt" = 5 ]; then echo "::error::upload failed: $f"; exit 1; fi
               echo "retry $attempt for $f"; sleep $((attempt * 10))
+            done
+          done
+      - name: Publish the version release (tag)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## התקנה
+          **Windows:** להוריד את MagnetStudio-Setup-Windows.exe ולהריץ. אם מופיע "Windows protected your PC" →
+          More info → Run anyway (התוכנה עוד לא חתומה דיגיטלית). ההתקנה לא צריכה הרשאות מנהל.
+          התקנת גרסה חדשה מעל ישנה שומרת הגדרות, מסגרות והיסטוריית הדפסות.
+
+          **Mac (M1 ומעלה):** MagnetStudio-macOS.dmg → לגרור ל-Applications → בפעם הראשונה קליק ימני → Open.
+
+          **בלי התקנה:** MagnetStudio-Windows.zip (לחלץ ולהפעיל MagnetStudio.exe).
+
+          ## בדיקת שטח
+          רשימת הבדיקה: docs/FIELD-TEST.md בריפו. כשמשהו קורה באירוע: ⚙ הגדרות → "📦 קובץ לתמיכה" – נשמר קובץ ZIP בשולחן העבודה.
+          NOTES
+          echo "" >> notes.md; echo "Commit: ${{ github.sha }} (build ${{ github.run_number }})" >> notes.md
+          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$REPO" --prerelease --verify-tag --title "MagnetStudio ${TAG#v} – בדיקת שטח" --notes-file notes.md
+          for f in assets/*.zip assets/*.exe assets/*.dmg; do
+            [ -e "$f" ] || continue
+            case "$f" in *Launcher*) continue;; esac
+            for attempt in 1 2 3 4 5; do
+              if gh release upload "$TAG" "$f" --repo "$REPO" --clobber; then break; fi
+              if [ "$attempt" = 5 ]; then echo "::error::upload failed: $f"; exit 1; fi
+              sleep $((attempt * 10))
             done
           done
 
@@ -188,7 +291,7 @@ jobs:
   # 1st run downloads + starts the app, 2nd run must say "up to date" and start it again.
   launcher:
     needs: release
-    if: ${{ always() && needs.release.result == 'success' }}
+    if: ${{ always() && needs.release.result == 'success' && github.ref_type != 'tag' }}
     strategy:
       fail-fast: false
       matrix:
