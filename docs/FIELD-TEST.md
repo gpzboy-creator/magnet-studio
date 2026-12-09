@@ -4,7 +4,8 @@
 מומלץ באירוע הראשון: MagnetOti פתוח במחשב כגיבוי.
 
 ## 1. התקנה (בבית, לפני האירוע)
-- [ ] להוריד את `MagnetStudio-Setup-Windows.exe` מדף הגרסה ב-GitHub (Releases › v1.0.0b1) ולהריץ.
+- [ ] להוריד את `MagnetStudio-Setup-Windows.exe` מדף ההורדות ב-GitHub
+      (https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest) ולהריץ.
       אם מופיע "Windows protected your PC": **More info → Run anyway** (התוכנה עוד לא חתומה). לא צריך הרשאות מנהל.
 - [ ] בפינה השמאלית למטה כתוב `v1.0.0b1`.
 - [ ] יש קיצור דרך בשולחן העבודה ובתפריט התחל, עם האייקון (תמונה עם מגנט אדום).

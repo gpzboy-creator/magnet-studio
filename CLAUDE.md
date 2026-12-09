@@ -194,6 +194,8 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
 - **גרסה ושחרור:** `magnetstudio.__version__` (PEP 440, למשל `1.0.0b1`) → exe Properties, "Apps & features", DMG.
   כל push ל-main → "latest" (מתקין + DMG + zip). גרסה קבועה לבדיקה: `git tag v<ver> && git push origin v<ver>` → דף
   שחרור משלה. ה-CI מתקין את ה-Setup על Windows נקי, מריץ, ומסיר (נתוני משתמש נשארים) – לפני כל פרסום.
+  ⚠️ מתוך סשן של Claude אי אפשר לדחוף tag (403 מהמדיניות) – tag יוצר שחר (git מקומי, או GitHub › Releases ›
+  Draft a new release › tag חדש על main).
 
 ## הרצה, בדיקות, בנייה
 **הרצה ישירות מהריפו (בלי התקנה):** לחיצה כפולה על `run.bat` (Windows) / `run.command` (Mac) / `./run.sh` (Linux).
