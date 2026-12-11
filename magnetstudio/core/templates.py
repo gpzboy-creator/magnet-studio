@@ -24,8 +24,9 @@ from dataclasses import asdict, dataclass, field, fields
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw
 
+from magnetstudio.core.faces import fit
 from magnetstudio.core.sizes import DPI, get_size
 
 TEMPLATE_VERSION = 2
@@ -567,8 +568,12 @@ def compose_magnet(t: Template, photos: list[Image.Image], overlay: Image.Image 
     for i, s in enumerate(t.slots):
         if not photos:
             break
-        photo = ImageOps.fit(photos[i % len(photos)].convert("RGB"), (s.w, s.h),
-                             method=Image.Resampling.LANCZOS)
+        src = photos[i % len(photos)]
+        if src.mode != "RGB":
+            rgb = src.convert("RGB")
+            rgb.info.update(src.info)          # the faces (core/faces) ride along
+            src = rgb
+        photo = fit(src, (s.w, s.h))           # ImageOps.fit – centred on the people when there are faces
         if photo_filter:
             photo = photo_filter(photo)
         photo = photo.convert("RGBA")

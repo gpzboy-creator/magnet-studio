@@ -47,6 +47,7 @@ ASSETS_DIR = resource_dir() / "assets"
 BUNDLED_FONTS_DIR = ASSETS_DIR / "fonts"
 BUNDLED_TEMPLATES_DIR = ASSETS_DIR / "templates"
 UI_ICONS_DIR = ASSETS_DIR / "ui"
+MODELS_DIR = ASSETS_DIR / "models"          # AI models (YuNet face detector, MIT)
 
 # Pre-package source checkouts kept settings in <repo>/config/settings.json and user templates /
 # fonts inside assets/. migrate.py copies them to the user folders once.

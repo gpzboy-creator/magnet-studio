@@ -472,6 +472,24 @@ def app_qss() -> str:
     QToolButton#CardFrameToggle:checked {{ background: {C.ACCENT_CYAN}; color: {C.TEXT_ON_ACCENT}; }}
     #CardBadge {{ color: #FFFFFF; background: {C.ACCENT_MINT}; border-radius: 9px; padding: 2px 9px;
                   font-size: 11px; font-weight: 700; }}
+    #CardPeople {{ color: #FFFFFF; background: rgba(20, 26, 34, 0.6); border-radius: 9px; padding: 2px 8px;
+                   font-size: 12px; font-weight: 700; }}
+    QToolButton#ToolMenu {{ background: {C.BG_CARD}; color: {C.TEXT_PRIMARY}; border: 1px solid {C.BORDER_SUBTLE};
+                            border-radius: 16px; padding: 7px 14px; font-weight: 600; }}
+    QToolButton#ToolMenu:hover {{ border-color: {C.ACCENT_CYAN}; }}
+    QToolButton#ToolMenu:checked {{ background: {C.BG_HIGHLIGHT}; color: {C.ACCENT_CYAN}; border-color: {C.ACCENT_CYAN}; }}
+    QToolButton#ToolMenu:disabled {{ background: {C.BG_ROOT}; color: {C.TEXT_MUTED}; }}
+    QToolButton#ToolMenu[popupMode="1"], QToolButton#OneClick {{ padding-left: 26px; }}
+    QToolButton#ToolMenu[popupMode="2"] {{ padding-left: 24px; }}
+    QToolButton#ToolMenu::menu-button, QToolButton#OneClick::menu-button {{
+        border: none; border-right: 1px solid {C.BORDER_SUBTLE}; width: 22px; background: transparent; }}
+    QToolButton#ToolMenu::menu-arrow, QToolButton#OneClick::menu-arrow,
+    QToolButton#ToolMenu::menu-indicator {{ image: url({_ICONS}/chevron-down.svg); width: 10px; height: 10px; }}
+    QToolButton#ToolMenu::menu-indicator {{ subcontrol-position: left center; left: 8px; }}
+    QToolButton#OneClick {{ background: {C.ACCENT_WARM}; color: #1F1300; border: 1px solid {C.ACCENT_WARM};
+                            border-radius: 10px; padding: 9px 14px; font-size: 14px; font-weight: 700; }}
+    QToolButton#OneClick:hover {{ border-color: {C.TEXT_PRIMARY}; }}
+    QToolButton#OneClick:disabled {{ background: {C.BG_ROOT}; color: {C.TEXT_MUTED}; border-color: {C.BORDER_SUBTLE}; }}
     QToolButton#Stepper {{ background: {C.BG_ELEVATED}; color: {C.ACCENT_CYAN}; border: 1px solid {C.BORDER_SUBTLE};
                            border-radius: 15px; min-width: 30px; min-height: 30px; padding: 0;
                            font-size: 17px; font-weight: 700; }}

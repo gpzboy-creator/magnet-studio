@@ -10,7 +10,8 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                             QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
+                             QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout,
+                             QWidget)
 
 from magnetstudio.core.print_jobs import PrintMode
 from magnetstudio.core.sizes import PAPER_SIZES
@@ -20,7 +21,7 @@ from magnetstudio.ui.widgets import dim_label, field, ltr, section_label
 CONTROLS = ("mode_box", "printer_box", "props_btn", "paper_box", "rows_box", "cols_box", "marks_check",
             "mark_width_box", "margin_boxes", "copies_box", "auto_print", "fill_sheet", "gamma_slider",
             "gamma_val", "gamma_remember", "summary_lbl", "jpeg_btn", "print_btn", "pick_btn", "count_lbl",
-            "sheet_box")
+            "sheet_box", "one_click_btn")
 
 
 class PrintPanel(QFrame):
@@ -127,6 +128,12 @@ class PrintPanel(QFrame):
         self.print_btn.setProperty("big", True)
         self.print_btn.setToolTip("מדפיס את כל הדפים מיד")
         self.print_btn.clicked.connect(lambda: self.print_requested.emit("print"))
+        # ⚡ several steps in one click (the window builds its menu and runs it – ui/smart_tools.py)
+        self.one_click_btn = QToolButton()
+        self.one_click_btn.setObjectName("OneClick")
+        self.one_click_btn.setText("⚡  הכן הכול בלחיצה אחת")
+        self.one_click_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.one_click_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.pick_btn = QPushButton("☑  בחר דפים…")
         self.pick_btn.setToolTip("תצוגה מקדימה: בוחרים אילו דפים להדפיס (או לשמור כ-JPEG)")
         self.pick_btn.clicked.connect(lambda: self.print_requested.emit("preview"))
@@ -208,6 +215,7 @@ class PrintPanel(QFrame):
         foot = QVBoxLayout()
         foot.setContentsMargins(16, 8, 16, 16)
         foot.addWidget(self.summary_lbl)
+        foot.addWidget(self.one_click_btn)
         foot.addWidget(self.print_btn)
         sub = QHBoxLayout()
         sub.setSpacing(6)

@@ -41,8 +41,10 @@ from magnetstudio.services.printer import (DRY_RUN_PRINTER, PrintJob, PrintMode,
 from magnetstudio.services.thumbnails import ThumbnailRenderer, ThumbParams
 from magnetstudio.ui.components.enlarge_view import EnlargeView
 from magnetstudio.ui.enlargements import EnlargementsMixin
+from magnetstudio.ui.flow_layout import FlowLayout
 from magnetstudio.ui.frame_choice import FrameChoiceMixin, frame_files  # noqa: F401 – frame_files: re-export
 from magnetstudio.ui.print_guards import PrintGuardsMixin, printed_enlargements
+from magnetstudio.ui.smart_tools import SmartToolsMixin
 from magnetstudio.ui.components.photo_grid import PhotoGrid
 from magnetstudio.ui.components.print_panel import CONTROLS as PRINT_PANEL_CONTROLS
 from magnetstudio.ui.components.print_panel import PrintPanel
@@ -67,7 +69,7 @@ class _WatcherBridge(QObject):
     folder_status = pyqtSignal(bool)        # hot folder available / unavailable
 
 
-class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWindow):
+class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, SmartToolsMixin, QMainWindow):
     def __init__(self, settings: dict):
         super().__init__()
         self.settings = settings
@@ -81,8 +83,8 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWin
         self._bridge.folder_status.connect(self._on_folder_status)
         self.thumbs = ThumbnailRenderer(self)
         self.thumbs.ready.connect(self._on_thumb)
-        self.thumbs.failed.connect(lambda item_id, msg: self.grid.cards.get(item_id) and
-                                   self.grid.cards[item_id].set_badge("שגיאה", ThemeColors.ACCENT_CORAL))
+        self._thumb_failed: set[str] = set()           # unreadable photos (⚡ does not wait to count them)
+        self.thumbs.failed.connect(self._on_thumb_failed)
         # enlargements (starred photos, printed bigger without the magnet frame) – own thumbnails
         self.enlarge_thumbs = ThumbnailRenderer(self)
         self.enlarge_thumbs.ready.connect(self._on_enlarge_thumb)
@@ -105,6 +107,10 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWin
         self.setWindowTitle("MagnetStudio")
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.resize(1440, 880)
+        screen = QApplication.primaryScreen()
+        if screen is not None:       # a laptop (1,366 px, or 1,536 at 125 %): start inside the screen
+            avail = screen.availableGeometry()
+            self.resize(min(1440, avail.width()), min(880, avail.height()))
         self._roll_today()
         self._build_ui()
         self.toast = Toast(self)
@@ -128,6 +134,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWin
         self._build_top_bar()
         self._build_tool_row()
         panel = self._build_print_panel()
+        self._build_one_click_menu()
 
         # ---- photo grid (center)
         self.grid = PhotoGrid()
@@ -254,9 +261,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWin
     def _build_tool_row(self) -> None:
         row = QFrame()
         row.setObjectName("ToolRow")
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(16, 8, 16, 8)
-        lay.setSpacing(8)
+        lay = FlowLayout(row, margins=(16, 8, 16, 8), spacing=8)     # wraps on a narrow screen
 
         self.size_box = QComboBox()
         for key, size in MAGNET_SIZES.items():
@@ -272,10 +277,9 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWin
         enhance_btn = QToolButton()
         enhance_btn.setDefaultAction(self.enhance_act)
 
-        frames_lbl = QLabel("מסגרות:")
-        frames_lbl.setObjectName("Dim")
         self.frame_box = QComboBox()
-        self.frame_box.setMinimumWidth(170)
+        self.frame_box.setMinimumWidth(140)
+        self.frame_box.setToolTip("מסגרות")
         self._reload_frames()
         self.frame_box.currentIndexChanged.connect(self._on_frame_changed)
         self.portrait_btn = self._frame_chip("מסגרת אורך", "portrait")
@@ -310,16 +314,16 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWin
         self.start_btn.toggled.connect(self._toggle_start_copies)
         self._label_start_btn()
 
-        for w in (self.enlarge_btn, upload, self.size_box, self.start_btn, enhance_btn):
+        for w in (self.enlarge_btn, upload, self.size_box, self.start_btn, enhance_btn,
+                  *self._build_smart_tools()):
             lay.addWidget(w)
         sep = QFrame()
         sep.setFrameShape(QFrame.Shape.VLine)
         sep.setObjectName("Sep")
+        sep.setFixedHeight(26)
         lay.addWidget(sep)
-        for w in (frames_lbl, self.frame_box, self.portrait_btn, self.landscape_btn, none_btn):
+        for w in (self.frame_box, self.portrait_btn, self.landscape_btn, none_btn, self.live_btn):
             lay.addWidget(w)
-        lay.addStretch()
-        lay.addWidget(self.live_btn)
         self.tool_row = row
         self._update_frame_chips()
 
@@ -647,6 +651,12 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWin
         if gen == self.thumbs.generation and item_id in self.grid.cards:
             self.grid.cards[item_id].set_image(img)
             self.queue_panel.set_thumb(item_id, img)
+            self._people_seen(item_id)
+
+    def _on_thumb_failed(self, item_id: str, _msg: str) -> None:
+        self._thumb_failed.add(item_id)
+        if item_id in self.grid.cards:
+            self.grid.cards[item_id].set_badge("שגיאה", ThemeColors.ACCENT_CORAL)
 
 
     def _zoom_cards(self, delta: int) -> None:

@@ -31,6 +31,7 @@ class PhotoCard(QFrame):
         self.item_id = item_id
         self.name = name
         self._copies = 0
+        self.manual_copies = False       # the user changed the copies (− / +): "by people" leaves the card alone
         self._pix: QPixmap | None = None
         self._scaled_for = None          # (thumb size, dpr, picture) the shown pixmap was made for
         self.setObjectName("PhotoCard")
@@ -59,6 +60,12 @@ class PhotoCard(QFrame):
         self.badge = QLabel("", self.thumb)
         self.badge.setObjectName("CardBadge")
         self.badge.hide()
+        # people found in the photo (core/faces) – "🙂 3"
+        self.people = QLabel("", self.thumb)
+        self.people.setObjectName("CardPeople")
+        self.people.setToolTip("מספר האנשים בתמונה (זיהוי פנים)")
+        self.people.hide()
+        self._people: int | None = None
         # enlargements: with / without the magnet frame (per photo)
         self.frame_btn = QToolButton(self.thumb)
         self.frame_btn.setObjectName("CardFrameToggle")
@@ -76,7 +83,7 @@ class PhotoCard(QFrame):
         self.minus.setObjectName("Stepper")
         self.minus.setText("−")
         self.minus.setAutoRepeat(True)
-        self.minus.clicked.connect(lambda: self.set_copies(self._copies - 1, emit=True))
+        self.minus.clicked.connect(lambda: self._user_copies(self._copies - 1))
         self.count = QLabel("0")
         self.count.setObjectName("StepperValue")
         self.count.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -85,7 +92,7 @@ class PhotoCard(QFrame):
         self.plus.setObjectName("Stepper")
         self.plus.setText("+")
         self.plus.setAutoRepeat(True)
-        self.plus.clicked.connect(lambda: self.set_copies(self._copies + 1, emit=True))
+        self.plus.clicked.connect(lambda: self._user_copies(self._copies + 1))
         for w in (self.plus, self.count, self.minus):      # RTL: + on the right, like MagnetOti
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             row.addWidget(w)
@@ -118,6 +125,21 @@ class PhotoCard(QFrame):
 
     def copies(self) -> int:
         return self._copies
+
+    def _user_copies(self, n: int) -> None:
+        self.manual_copies = True
+        self.set_copies(n, emit=True)
+
+    def set_people(self, n: int | None) -> None:
+        """People in the photo (None = not known)."""
+        self._people = n
+        self.people.setText(ltr(f"🙂 {n}") if n else "")
+        self.people.setVisible(bool(n))
+        self.people.adjustSize()
+        self._place_overlays()
+
+    def people_count(self) -> int | None:
+        return self._people
 
     def is_starred(self) -> bool:
         return self.star.isChecked()
@@ -203,6 +225,8 @@ class PhotoCard(QFrame):
             self.frame_btn.move(max(0, self.thumb.width() - self.frame_btn.width() - 6), 6)
         self.badge.move(max(0, self.thumb.width() - self.badge.width() - 6),
                         max(0, self.thumb.height() - self.badge.height() - 6))
+        if hasattr(self, "people"):
+            self.people.move(6, max(0, self.thumb.height() - self.people.height() - 6))
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)

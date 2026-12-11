@@ -8,9 +8,11 @@ user's choices through signals. Uses the same print panel / preview as the magne
 from __future__ import annotations
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QComboBox, QFrame, QLabel, QPushButton, QSpinBox, QVBoxLayout,
+                             QWidget)
 
 from magnetstudio.core.sizes import ENLARGE_SIZES, get_size
+from magnetstudio.ui.flow_layout import FlowLayout
 from magnetstudio.ui.components.photo_grid import PhotoGrid
 from magnetstudio.ui.widgets import ltr
 
@@ -33,9 +35,7 @@ class EnlargeView(QWidget):
         super().__init__(parent)
         bar = QFrame()
         bar.setObjectName("EnlargeBar")
-        bl = QHBoxLayout(bar)
-        bl.setContentsMargins(16, 10, 16, 10)
-        bl.setSpacing(10)
+        bl = FlowLayout(bar, margins=(16, 10, 16, 10), spacing=10)    # wraps on a narrow screen
 
         title = QLabel("★  הגדלות")
         title.setObjectName("PanelHeading")
@@ -83,9 +83,10 @@ class EnlargeView(QWidget):
         size_lbl, frame_lbl, border_lbl = QLabel("גודל הגדלה:"), QLabel("מסגרת:"), QLabel("שוליים:")
         for lbl in (size_lbl, frame_lbl, border_lbl):
             lbl.setObjectName("Dim")
+        # this screen sets the window's minimum width even while hidden: one row of controls made it
+        # ~1,670 px – more than a laptop screen. The flow layout wraps instead.
         for w in (title, self.hint):
             bl.addWidget(w)
-        bl.addStretch()
         for w in (size_lbl, self.size_box, frame_lbl, self.frame_box, border_lbl, self.border_box,
                   self.start_btn, self.reset_btn):
             bl.addWidget(w)

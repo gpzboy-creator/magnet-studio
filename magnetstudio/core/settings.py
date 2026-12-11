@@ -58,6 +58,12 @@ DEFAULTS = {
     "crop_marks": False,
     "enhance": False,            # Fast AI Enhancer (local LUT) before framing
     "enhance_preset": "dye_sub",
+    "effect": "none",            # 🎭 effect on every photo (core/effects.EFFECTS)
+    "face_center": True,         # crop centred on the people (core/faces) instead of the middle
+    "people_copies": False,      # 🙂 copies = the number of people in the photo (cards not changed by hand)
+    "people_max": 10,            # … at most this many copies of one photo
+    # ⚡ one click: what it does, in order, and how it ends ("print" / "preview" / "jpeg")
+    "one_click": {"people": True, "center": True, "enhance": True, "fill": False, "action": "preview"},
     "cloud_style": None,         # optional Gemini style, e.g. "print_ready"
     "gemini_model": "gemini-3.1-flash-image",
     "gemini_api_key": "",        # legacy only – moved to the OS keychain on first start

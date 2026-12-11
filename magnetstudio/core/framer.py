@@ -4,8 +4,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageOps
+from PIL import Image
 
+from magnetstudio.core import faces as face_mod
 from magnetstudio.core.frame_pairs import choose_png_frame
 from magnetstudio.core.image_processor import fit_to_size, load_image, oriented_px
 from magnetstudio.core.sizes import DPI, get_size
@@ -41,6 +42,14 @@ def is_template(frame_path: str | Path | None) -> bool:
     return bool(frame_path) and Path(frame_path).suffix.lower() == ".json"
 
 
+def _faces(photo: Image.Image, path, photo_filter) -> Image.Image:
+    """The photo's faces (core/faces, cached per file) when the pipeline uses them – centring the crop on
+    the people, counting them for the copies, the face effects."""
+    if getattr(photo_filter, "detect_faces", False):
+        face_mod.attach(photo, path, getattr(photo_filter, "center_faces", False))
+    return photo
+
+
 def _load_template(frame_path, event_date: str | None):
     """The JSON frame – with the event date on its date line when one is given."""
     from magnetstudio.core.templates import load_frame, with_event_date
@@ -64,7 +73,7 @@ def _fit_photo(photo: Image.Image, size_key: str, border_px: int = 0,
         return fit_to_size(photo, get_size(size_key), orientation=orientation), 0
     w, h = oriented_px(get_size(size_key), photo, orientation)
     b = max(0, min(int(border_px), min(w, h) // 4))
-    return ImageOps.fit(photo, (w - 2 * b, h - 2 * b), method=Image.Resampling.LANCZOS), b
+    return face_mod.fit(photo, (w - 2 * b, h - 2 * b)), b
 
 
 def add_border(photo: Image.Image, border_px: int, color: str = "white") -> Image.Image:
@@ -110,8 +119,9 @@ def render_magnet(photo_paths: list[str | Path] | str | Path, size_key: str,
         from magnetstudio.core.templates import compose_auto
         frame = _load_template(frame_path, event_date)
         need = _template_px(frame)
-        return compose_auto(frame, [load_image(p, need) for p in paths], photo_filter=photo_filter)
-    photo = load_image(paths[0], get_size(size_key).size_px)
+        return compose_auto(frame, [_faces(load_image(p, need), p, photo_filter) for p in paths],
+                            photo_filter=photo_filter)
+    photo = _faces(load_image(paths[0], get_size(size_key).size_px), paths[0], photo_filter)
     # PNG frames: the one of the photo's orientation – or, if there is none, the photo takes the frame's
     frame, orient = choose_png_frame(frame_path, frame_landscape, photo.width > photo.height)
     photo, border = _fit_photo(photo, size_key, 0 if frame else border_px, orient)
@@ -131,10 +141,11 @@ def render_magnet_preview(photo_path: str | Path, size_key: str, frame_path: str
     if is_template(frame_path):
         from magnetstudio.core.templates import compose_auto
         frame = _load_template(frame_path, event_date)
-        photo = load_image(photo_path, _template_px(frame), oversample=1.0)
+        photo = _faces(load_image(photo_path, _template_px(frame), oversample=1.0), photo_path, photo_filter)
         out = compose_auto(frame, [photo], photo_filter=photo_filter)
     else:
-        photo = load_image(photo_path, get_size(size_key).size_px, oversample=1.0)
+        photo = _faces(load_image(photo_path, get_size(size_key).size_px, oversample=1.0), photo_path,
+                       photo_filter)
         frame, orient = choose_png_frame(frame_path, frame_landscape, photo.width > photo.height)
         photo, border = _fit_photo(photo, size_key, 0 if frame else border_px, orient)
         if photo_filter:
@@ -175,7 +186,7 @@ def _enlargement(photo: Image.Image, size_key: str, frame_path=None, photo_filte
     if magnet is not None:                    # template: rendered at its own size, scaled as one picture
         magnet = magnet.resize((bw, bh), Image.Resampling.LANCZOS)
     else:                                     # PNG: the photo at full resolution, the frame scaled with it
-        fitted = ImageOps.fit(photo, (bw, bh), method=Image.Resampling.LANCZOS)
+        fitted = face_mod.fit(photo, (bw, bh))
         if photo_filter:
             fitted = photo_filter(fitted)
         magnet = apply_frame(fitted, png_frame)
@@ -192,7 +203,8 @@ def _with_dpi(img: Image.Image) -> Image.Image:
 def render_enlargement(photo_path: str | Path, size_key: str, frame_path=None,
                        photo_filter: PhotoFilter | None = None, frame_landscape=None, border_px: int = 0,
                        frame_size: str = "7.5x10", event_date: str | None = None) -> Image.Image:
-    return _enlargement(load_image(photo_path, get_size(size_key).size_px), size_key, frame_path, photo_filter,
+    photo = _faces(load_image(photo_path, get_size(size_key).size_px), photo_path, photo_filter)
+    return _enlargement(photo, size_key, frame_path, photo_filter,
                         frame_landscape, border_px, frame_size, event_date)
 
 
@@ -200,7 +212,7 @@ def render_enlargement_preview(photo_path: str | Path, size_key: str, frame_path
                                photo_filter: PhotoFilter | None = None, frame_landscape=None, border_px: int = 0,
                                frame_size: str = "7.5x10", max_side: int = 420,
                                event_date: str | None = None) -> Image.Image:
-    photo = load_image(photo_path, get_size(size_key).size_px, oversample=1.0)
+    photo = _faces(load_image(photo_path, get_size(size_key).size_px, oversample=1.0), photo_path, photo_filter)
     out = _enlargement(photo, size_key, frame_path, photo_filter, frame_landscape, border_px, frame_size,
                        event_date)
     out.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
@@ -220,16 +232,46 @@ def adjust(img: Image.Image, exposure: float = 0, contrast: float = 0, sharpness
     return img
 
 
-def make_enhance_filter(settings: dict) -> PhotoFilter | None:
-    """Photo filter from app settings, or None when the enhancer is off.
+class PhotoPipeline:
+    """What is done to each cropped photo before the frame, from the settings: the print enhancer →
+    the sliders → the effect. Also how the photo is cropped: detect_faces / center_faces (core/faces) –
+    framer reads them when it loads the photo. Callable like any photo filter."""
+
+    def __init__(self, enhance: PhotoFilter | None = None, sliders: dict | None = None, effect: str | None = None,
+                 center_faces: bool = False, detect_faces: bool = False):
+        self.enhance = enhance
+        self.sliders = {k: v for k, v in (sliders or {}).items() if v}
+        self.effect = effect if effect and effect != "none" else None
+        self.center_faces = center_faces
+        self.detect_faces = detect_faces or center_faces
+
+    def __call__(self, img: Image.Image) -> Image.Image:
+        faces = img.info.get("faces")
+        out = img
+        if self.enhance:
+            out = self.enhance(out)
+        if self.sliders:
+            out = adjust(out, **self.sliders)
+        if self.effect:
+            from magnetstudio.core.effects import apply
+            out = apply(out, self.effect, faces)
+        if faces is not None:
+            out.info["faces"] = faces
+        return out
+
+
+def make_enhance_filter(settings: dict) -> PhotoPipeline | None:
+    """The photo pipeline from the app settings – None when nothing is on (photo printed as cropped).
     Cloud style is tried first when configured; otherwise / on failure the local LUT runs."""
-    adj = {k: float(settings.get(k) or 0) for k in ("exposure", "contrast", "sharpness")}
+    from magnetstudio.core.effects import FACE_EFFECTS
+    sliders = {k: float(settings.get(k) or 0) for k in ("exposure", "contrast", "sharpness")}
+    effect = settings.get("effect") or "none"
+    center = bool(settings.get("face_center"))
+    detect = bool(settings.get("people_copies")) or effect in FACE_EFFECTS
     base = _enhance_filter(settings)
-    if not any(adj.values()):
-        return base
-    if base is None:
-        return lambda img: adjust(img, **adj)
-    return lambda img: adjust(base(img), **adj)
+    if base is None and not any(sliders.values()) and effect == "none" and not (center or detect):
+        return None
+    return PhotoPipeline(base, sliders, effect, center, detect)
 
 
 def _enhance_filter(settings: dict) -> PhotoFilter | None:

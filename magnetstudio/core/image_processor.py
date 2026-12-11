@@ -60,7 +60,9 @@ def fit_to_size(img: Image.Image, size: MagnetSize, auto_rotate: bool = True,
                 orientation: str | None = None) -> Image.Image:
     """Center-crop and resize so the image fills the magnet exactly – turned to the photo's orientation,
     or to `orientation` when the frame decides (a portrait-only frame: a landscape photo is cropped to
-    portrait rather than the frame stretched)."""
+    portrait rather than the frame stretched). With faces attached (core/faces.attach) the crop keeps
+    the people instead of the middle."""
+    from magnetstudio.core.faces import fit
     if not auto_rotate and orientation is None:
-        return ImageOps.fit(img, size.size_px, method=Image.Resampling.LANCZOS)
-    return ImageOps.fit(img, oriented_px(size, img, orientation), method=Image.Resampling.LANCZOS)
+        return fit(img, size.size_px)
+    return fit(img, oriented_px(size, img, orientation))
