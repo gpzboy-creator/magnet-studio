@@ -135,4 +135,4 @@ class ThumbnailRenderer(QThread):
                         self.failed.emit(item_id, str(e))
         finally:
             if pool is not None:
-                pool.shutdown(wait=False, cancel_futures=True)
+                pool.shutdown(wait=True, cancel_futures=True)     # no render thread outlives the renderer

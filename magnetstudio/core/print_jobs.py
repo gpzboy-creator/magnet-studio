@@ -321,7 +321,9 @@ class PrintJob:
                 yield i, out
                 del out
         finally:
-            pool.shutdown(wait=False, cancel_futures=True)
+            # leaving early (cancel, window closed): wait for the magnets already rendering (≤ one each) –
+            # render threads must not outlive the job (seen: they still ran the next test's GUI on Windows)
+            pool.shutdown(wait=True, cancel_futures=True)
 
     def _render_one(self, i: int, path) -> Image.Image:
         """One finished print. Enlargements: meta["framed"][i] says whether photo i gets the magnet frame
