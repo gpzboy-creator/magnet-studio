@@ -279,6 +279,9 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, SmartToo
 
         self.frame_box = QComboBox()
         self.frame_box.setMinimumWidth(140)
+        # as wide as ~14 letters, not as the longest frame name (the tool row should fit one line at 1,440 px)
+        self.frame_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.frame_box.setMinimumContentsLength(14)
         self.frame_box.setToolTip("מסגרות")
         self._reload_frames()
         self.frame_box.currentIndexChanged.connect(self._on_frame_changed)

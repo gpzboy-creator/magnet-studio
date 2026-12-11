@@ -122,6 +122,8 @@ def main() -> int:
         window.showMaximized()
     else:
         window.show()
+    from magnetstudio.core import faces
+    faces.warm_up()                      # OpenCV + the face model, in the background
     smoke_ms = os.environ.get("MAGNETSTUDIO_EXIT_AFTER_MS")  # CI smoke test of run.bat / run.sh
     if smoke_ms:
         log.info("Smoke test: closing after %s ms", smoke_ms)

@@ -13,7 +13,7 @@ APP = "MagnetStudio"
 hidden = (
     collect_submodules("keyring.backends")      # keychain backends are loaded by entry point
     + collect_submodules("magnetstudio")
-    + ["platformdirs", "bidi", "bidi.algorithm"]
+    + ["platformdirs", "bidi", "bidi.algorithm", "cv2"]
 )
 
 a = Analysis(
@@ -21,9 +21,11 @@ a = Analysis(
     pathex=[str(ROOT)],
     datas=[(str(ROOT / "magnetstudio" / "assets"), "magnetstudio/assets")],
     hiddenimports=hidden,
-    excludes=["tkinter", "pytest", "numpy", "pypdf"],
+    excludes=["tkinter", "pytest", "pypdf"],        # numpy stays: OpenCV (face detection) needs it
     noarchive=False,
 )
+# OpenCV's video plugin (FFmpeg, ~25 MB on Windows) – the app only reads photos
+a.binaries = [b for b in a.binaries if "opencv_videoio_ffmpeg" not in b[0]]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, [],

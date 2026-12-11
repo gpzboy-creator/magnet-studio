@@ -1,4 +1,4 @@
-# Exact versions the tests passed with (CI build 2.12.2026, Windows + macOS, Python 3.12).
+# Exact versions the tests passed with (CI build 2.12.2026, Windows + macOS, Python 3.12; OpenCV added 11.12).
 # The app builds and installers use them – a new Pillow / PyQt release can't change the app
 # unnoticed. To update: bump a version here, push, and let the CI tests decide.
 #   python -m pip install -e ".[ai,dev]" -c packaging/constraints.txt
@@ -25,6 +25,7 @@ keyring==25.7.0
 macholib==1.16.4
 more-itertools==11.2.1
 numpy==2.5.5
+opencv-python-headless==4.13.0.92
 packaging==26.4
 pefile==2024.8.26
 Pillow==13.0.0

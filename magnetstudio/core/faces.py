@@ -27,7 +27,9 @@ from magnetstudio import paths
 log = logging.getLogger(__name__)
 
 MODEL_FILE = "face_detection_yunet_2023mar.onnx"
-DETECT_SIDE = 960          # the photo is detected at this long side: group-photo faces stay ≥ ~20 px
+DETECT_SIDE = 800          # the photo is detected at this long side (group-photo faces stay ≥ ~20 px),
+                           # on a fixed DETECT_SIDE² canvas: one detector, one input size – OpenCV keeps a
+                           # buffer per input size (~25 MB each; it grew to +150 MB with mixed photo shapes)
 SCORE_THRESHOLD = 0.75     # YuNet confidence
 MIN_FACE = 0.012           # smaller than 1.2 % of the long side: noise (a pattern, a poster), not a person
 BACKGROUND_RATIO = 0.4     # smaller than 40 % of the biggest face's height: in the background, not counted
@@ -53,7 +55,8 @@ class Face:
 
 # ---------------------------------------------------------------- detector
 _available: bool | None = None
-_local = threading.local()          # one detector per thread (it keeps its input size)
+_det = None                         # one detector for all threads (each one costs ~80 MB) – under _det_lock
+_det_lock = threading.Lock()
 _cache: OrderedDict[tuple, tuple[Face, ...]] = OrderedDict()
 _by_path: dict[str, tuple] = {}      # path → its newest cache key (cached() without a stat)
 _lock = threading.Lock()
@@ -64,27 +67,49 @@ def model_path() -> Path:
 
 
 def available() -> bool:
-    """OpenCV and the model are there (checked once)."""
+    """OpenCV and the model are there (checked once, without importing OpenCV – that takes 1-2 s on a cold
+    start; warm_up() loads it in the background). If loading fails later, it turns False."""
     global _available
     if _available is None:
-        try:
-            os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")      # OpenCV 5 warns about DNN targets on stderr
-            import cv2
-            _available = hasattr(cv2, "FaceDetectorYN") and model_path().is_file()
-        except Exception as e:                                       # noqa: BLE001 – missing / broken DLL
-            log.warning("Face detection unavailable: %s", e)
-            _available = False
-        log.info("Face detection: %s", "YuNet" if _available else "off")
+        import importlib.util
+        _available = importlib.util.find_spec("cv2") is not None and model_path().is_file()
+        log.info("Face detection: %s", "YuNet" if _available else "off (OpenCV or the model missing)")
     return _available
 
 
+def _unavailable(e: BaseException) -> None:
+    global _available
+    if _available:
+        log.warning("Face detection unavailable: %s", e)
+    _available = False
+
+
+def warm_up() -> threading.Thread | None:
+    """Load OpenCV and the model in the background (app start), so the first photo does not wait for it."""
+    if not available():
+        return None
+
+    def run() -> None:
+        try:
+            import cv2
+            with _det_lock:
+                _detector()
+            log.info("Face detection: YuNet ready (OpenCV %s)", cv2.__version__)
+        except Exception as e:                                       # noqa: BLE001 – missing / broken DLL
+            _unavailable(e)
+    t = threading.Thread(target=run, name="faces-warm-up", daemon=True)
+    t.start()
+    return t
+
+
 def _detector():
-    det = getattr(_local, "det", None)
-    if det is None:
+    global _det
+    if _det is None:
+        os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")          # OpenCV 5 warns about DNN targets on stderr
         import cv2
-        det = cv2.FaceDetectorYN.create(str(model_path()), "", (320, 320), SCORE_THRESHOLD, 0.3, 500)
-        _local.det = det
-    return det
+        _det = cv2.FaceDetectorYN.create(str(model_path()), "", (DETECT_SIDE, DETECT_SIDE), SCORE_THRESHOLD,
+                                         0.3, 500)
+    return _det
 
 
 def detect(img: Image.Image) -> tuple[Face, ...]:
@@ -94,18 +119,25 @@ def detect(img: Image.Image) -> tuple[Face, ...]:
     try:
         import cv2
         import numpy as np
+    except Exception as e:                                          # noqa: BLE001 – missing / broken DLL
+        _unavailable(e)
+        return ()
+    try:
         small = img.convert("RGB")
-        scale = DETECT_SIDE / max(small.size)
+        scale = min(1.0, DETECT_SIDE / max(small.size))
         if scale < 1:
             small = small.resize((max(1, round(small.width * scale)), max(1, round(small.height * scale))),
                                  Image.Resampling.BILINEAR)
         w, h = small.size
-        bgr = cv2.cvtColor(np.asarray(small), cv2.COLOR_RGB2BGR)
-        det = _detector()
-        det.setInputSize((w, h))
-        _, found = det.detect(bgr)
+        canvas = np.zeros((DETECT_SIDE, DETECT_SIDE, 3), np.uint8)    # the photo at the top-left
+        canvas[:h, :w] = cv2.cvtColor(np.asarray(small), cv2.COLOR_RGB2BGR)
+        with _det_lock:
+            det = _detector()
+            _, found = det.detect(canvas)
     except Exception:                                               # noqa: BLE001
         log.exception("Face detection failed")
+        if _det is None:                    # the model itself does not load – stop trying for every photo
+            _unavailable(RuntimeError("the face model did not load"))
         return ()
     if found is None:
         return ()

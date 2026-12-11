@@ -42,6 +42,9 @@
 - **גופנים:** מצורפים Heebo, Assistant, Rubik (Regular+Bold) ו-Varela Round – SIL OFL
   (`magnetstudio/assets/fonts/`, רישיונות ב-`licenses/`). גופני משתמש בתיקיית הנתונים שלו.
 - **Fast AI Enhancer:** LUT מקומי (הרמת צללים + רוויה ל-Dye-Sub). סגנונות ענן Gemini אופציונליים עם Fallback.
+- **כלים חכמים (1.0.0b2):** זיהוי פנים (YuNet, OpenCV, אופליין) → **🙂 עותקים לפי מספר האנשים** בכל תמונה (עד מקסימום;
+  כרטיס ששונה ידנית / שהודפס לא משתנה) + **מרכוז החיתוך על האנשים** (ברירת מחדל) · **🎭 אפקטים** (10, שניים מהם AI לפי
+  הפנים) · **⚡ הכן הכול בלחיצה אחת** (ספירה → מרכוז → שיפור → השלמת הדף האחרון → הדפסה / תצוגה מקדימה / JPEG).
 
 ## מבנה הפרויקט
 ```
@@ -70,6 +73,9 @@ magnetstudio/
     templates.py        מודל תבנית, JSON, רינדור Pillow
     fonts.py            רישום גופנים: סריקה, מיפוי משפחה→קובץ ל-Pillow, הורדת חבילת ברירת מחדל
     ai_enhancer.py      LUT מקומי + Gemini (enhance_local / enhance_cloud / enhance)
+    faces.py            זיהוי פנים (YuNet): detect, faces_for (cache לפי קובץ), people_count (בלי פנים ברקע), fit (חיתוך
+                        ממורכז על האנשים; בלי פנים = ImageOps.fit בדיוק), warm_up (טעינת OpenCV ברקע בהפעלה)
+    effects.py          אפקטים (EFFECTS: מפתח → שם בעברית, פונקציה); soft_skin / portrait לפי הפנים
     layout.py           פריסת A4 (best-fit)
     print_jobs.py       PrintJob (iter_pages – בנייה בזרם על כמה ליבות, skipped, sent_owners), PageStream, PageFile
     watcher.py          מעקב תיקייה (watchdog): created + moved, כל קובץ פעם אחת, מחכה שהתמונה שלמה; סריקה כל 10ש'
@@ -91,6 +97,8 @@ magnetstudio/
     main_window.py      חלון ראשי בסגנון MagnetOti: רשת תמונות + תור חי + הלוגיקה של פאנל ההדפסה; בונה PrintJob
     enlargements.py     EnlargementsMixin – הלוגיקה של מסך ההגדלות (חלק מ-MainWindow)
     frame_choice.py     FrameChoiceMixin – בחירת מסגרת: רשימה, העלאת PNG, זוג אורך/רוחב אוטומטי, כפתורי הצ'יפים
+    smart_tools.py      SmartToolsMixin – 🙂 עותקים לפי אנשים, 🎭 אפקטים, ⚡ לחיצה אחת (המתכון נשמר ב-settings["one_click"])
+    flow_layout.py      FlowLayout – שורות הכלים נשברות לשורה שנייה במסך צר (RTL) במקום להרחיב את החלון
     print_guards.py     PrintGuardsMixin – תאריך אירוע, סימוני "הודפס" + היסטוריה, שאלת הדפסה חוזרת (חלק מ-MainWindow)
     components/print_panel.py  PrintPanel – ווידג'טים של פאנל ההדפסה (אותות; החלון מחזיק את הלוגיקה)
     theme.py            ערכות בהירה/כהה (set_mode: auto/light/dark), ThemeColors, QSS, RTL גלובלי
@@ -101,13 +109,13 @@ magnetstudio/
     print_preview.py    "בחר דפים…": נפתח מיד, דפים מגיעים תוך כדי בנייה (add_page); סימון, הקלדת דפים, זום, הדפסה / JPEG
     event_date_dialog.py  "מה תאריך האירוע?" – לפני הלבשת מסגרת (תצוגת המסגרת עם התאריך; PNG – אישור ידני)
     designer.py, frame_generator_dialog.py, settings_dialog.py, toast.py
-  assets/               לקריאה בלבד: fonts/, templates/ (sample_*), ui/ (SVG),
+  assets/               לקריאה בלבד: fonts/, templates/ (sample_*), ui/ (SVG), models/ (YuNet, MIT – זיהוי פנים),
                         libs/ (FriBiDi 1.0.16, LGPL – נבנה ב-.github/workflows/fribidi.yml; לא לערוך ידנית)
 tests/                  pytest; conftest מבודד (תיקיית בית זמנית + keyring בזיכרון)
 ```
 
 ## מוסכמות
-- **MainWindow = מחלקה אחת בכמה קבצים:** `class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, QMainWindow)` – אותו
+- **MainWindow = מחלקה אחת בכמה קבצים:** `class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, SmartToolsMixin, QMainWindow)` – אותו
   אובייקט ואותו מצב; נושא חדש וגדול → mixin חדש ב-`ui/`, לא להגדיל את `main_window.py`.
 - **פונקציות גופנים רק מ-`core/fonts`** (לא דרך `core/templates` – אין שם ייצוא חוזר).
 - **שכבות:** `core/` ו-`generator/` לא מייבאים Qt (בדיקה אוכפת). `services/` – Qt בלי `QtWidgets`.
@@ -126,7 +134,14 @@ tests/                  pytest; conftest מבודד (תיקיית בית זמנ�
   לא נספר במונה המגנטים (רק בדפים/עלות). גדלים: `sizes.ENLARGE_SIZES` (+ `PHOTO_SIZES` 10x15, 13x18).
   הגדלה עם מסגרת (`meta["framed"][i]`): `framer.render_enlargement` מגדיל את המגנט הממוסגר כולו באותו יחס וממרכז על
   דף לבן – לא למתוח מסגרת PNG ליחס אחר.
-- סדר עיבוד: טעינה → חיתוך לגודל הדפסה → שיפור (enhancer) → מסגרת/תבנית.
+- סדר עיבוד: טעינה → (פנים) → חיתוך לגודל הדפסה → שיפור (enhancer) → מחוונים → אפקט → מסגרת/תבנית.
+- **PhotoPipeline** (`framer.make_enhance_filter(settings)`): הפרמטר `photo_filter` הוא אובייקט אחד שנושא את כל מה שנעשה לתמונה
+  (שיפור, מחוונים, אפקט) **וגם** איך היא נחתכת (`center_faces` / `detect_faces`) – כך אותה הגדרה מגיעה לכרטיסים, לתצוגה,
+  להדפסה ולהגדלות בלי פרמטרים חדשים. פנים: `faces.attach` אחרי הטעינה שם `img.info["faces"]`; כל חיתוך דרך `faces.fit`
+  (לא `ImageOps.fit`) – הפנים עוברים לתמונה החתוכה בשביל האפקטים. מיקום פנים נשמר מנורמל (0…1) – אותה תוצאה בתמונה
+  הממוזערת ובהדפסה. גלאי אחד משותף (נעילה) על קנבס קבוע 800² – OpenCV שומר buffer לכל גודל קלט (+150MB בלי זה).
+- **ספירת אנשים** מגיעה עם התמונה הממוזערת (`_on_thumb` → `_people_seen` קורא `faces.cached` – בלי גישה לדיסק).
+  `PhotoCard.manual_copies` = המשתמש לחץ − / + → "לפי אנשים" לא נוגע בכרטיס (רק "קבע עכשיו לכל התמונות").
 - **ביצועים (מחשב ישן):** תמונות נטענות רק דרך `load_image(path, min_size)` – עם `min_size` (גודל ההדפסה) JPEG מפוענח
   מוקטן; להדפסה oversample=2 (אותה איכות), לתצוגה 1. אין פענוח תמונות ב-GUI thread (גם לא לכרטיס) – רק ב-
   `ThumbnailRenderer`. תמונות ממוזערות בגודל המוצג (`PhotoGrid.thumb_px`). "בחר דפים" – דפים בדיסק (`PageFile`,
@@ -213,12 +228,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 `MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך) ·
 `MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` (רק "שמירה ל-PDF"; הבדיקות תמיד – מדפסת ברירת מחדל ב-CI נתקעת על דיאלוג).
 
-## סטטוס ומה הלאה (עודכן 9.12.2026)
+## סטטוס ומה הלאה (עודכן 11.12.2026)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-109 בדיקות עוברות (Linux; CI – Windows ו-Mac). גרסה **1.0.0b1** – לבדיקת שטח. הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+109 בדיקות עוברות (Linux; CI – Windows ו-Mac) ב-main; 146 בענף `next`. גרסה **1.0.0b1** – לבדיקת שטח (b2 בענף `next`). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -266,6 +281,16 @@ Gamma + "זכור את הבחירה שלי" · כפתור "⚙ מאפייני מ
 
 **גרסה להתקנה – בדיקת שטח (9.12):** 1.0.0b1 · מתקין Windows (Inno Setup, בלי מנהל, עברית, קיצורי דרך, הסרה; שדרוג שומר
 נתונים) + DMG ל-Mac · אייקון · ספריות נעולות · "📦 קובץ לתמיכה" · `docs/FIELD-TEST.md`. ה-CI בודק את המתקין עצמו.
+
+**🆕 גרסה הבאה 1.0.0b2 – בענף `next` (11.12), עוד לא ב-main / "latest":** שחר ביקש (רשימת היכולות של MagnetOti):
+החלת מסגרות אוטומטית · ספירת אנשים חכמה וכמות עותקים · מרכוז אוטומטי · עיצוב ועריכת מסגרות · סידור בדפים · ייצוא והדפסה ·
+אפקטים AI · ממשק בעברית מלאה · כמה פעולות בלחיצה אחת. **חדש:** 🙂 עותקים לפי אנשים + 🎯 מרכוז (`core/faces.py`), 🎭 אפקטים
+(`core/effects.py`), ⚡ לחיצה אחת (`ui/smart_tools.py`), עברית מלאה (Hot Folder → "תיקייה במעקב", גאמה, מסנני קבצים),
+**תיקון:** החלון דרש ~1,670px רוחב (יצא ממסך של מחשב נייד) – שורות הכלים נשברות (`ui/flow_layout.py`), מינימום ~1,040.
+**קיים כבר:** מסגרות אוטומטיות (זוג אורך/רוחב), עורך + מחולל, דפים 2×2, הדפסה/JPEG/PDF.
+OpenCV (`opencv-python-headless` 4.13 – macOS 13+; 5.x דורש macOS 15) + numpy בתלויות; ה-CI בודק "Face detection: YuNet ready"
+במתקין. ⚠ ב-`build.yml` ה-release רץ רק מ-main / tag – כדי לבדוק ענף: Actions › Build app › Run workflow על `next`.
+**לפני מיזוג ל-main:** לשאול את שחר (מיזוג = "latest" מתחלף, באמצע בדיקת השטח של b1).
 
 **⏸ החלטה פתוחה – "גרסה בסיסית, יציבה וחזקה" (שחר, 2.12 – "נחזור אליה אחר כך"):**
 הבסיס נשאר תמיד: תמונות → מסגרת → הדפסת דף 15x20 במדפסת המגנטים, סימון "הודפס", תאריך אירוע.

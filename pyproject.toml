@@ -17,6 +17,8 @@ dependencies = [
     "python-bidi>=0.4",      # Hebrew fallback when Pillow lacks libraqm (common on Windows)
     "platformdirs>=4",       # OS-standard user folders (settings, templates, logs)
     "keyring>=24",           # Gemini API key in Keychain / Credential Manager
+    "opencv-python-headless>=4.8",  # face detection (YuNet): copies by people, centred crop, AI effects
+    "numpy",                 # OpenCV's images
 ]
 
 [project.optional-dependencies]
@@ -26,7 +28,6 @@ ai = [                        # Gemini frame generator / cloud styles (the app w
 ]
 dev = [
     "pytest>=8",
-    "numpy",                  # tests only
     "pypdf",                  # tests only
     "psutil",                 # tools/stress_test.py (memory, open files)
     "fonttools",              # converts variable fonts when downloading the font bundle

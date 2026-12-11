@@ -85,6 +85,7 @@ jobs:
           Write-Output $log
           if ($a.ExitCode -ne 0 -or $log -notmatch "exiting \(code 0\)") { throw "installed app did not start and exit cleanly" }
           if ($log -notmatch "Hebrew shaping: raqm") { throw "Hebrew shaping is not raqm in the installed app" }
+          if ($log -notmatch "Face detection: YuNet ready") { throw "Face detection (OpenCV + model) missing in the installed app" }
           $u = Start-Process "$dir\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
           # the uninstaller hands over to a copy of itself in %TEMP% and returns at once – wait for the files
           for ($i = 0; $i -lt 60 -and (Test-Path "$dir\MagnetStudio.exe"); $i++) { Start-Sleep -Seconds 1 }
@@ -110,6 +111,7 @@ jobs:
           dist/MagnetStudio.app/Contents/MacOS/MagnetStudio
           grep "exiting (code 0)" "$MAGNETSTUDIO_HOME/logs/magnetstudio.log"
           grep "Hebrew shaping: raqm" "$MAGNETSTUDIO_HOME/logs/magnetstudio.log"
+          grep "Face detection: YuNet ready" "$MAGNETSTUDIO_HOME/logs/magnetstudio.log"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -165,7 +167,9 @@ jobs:
     # Publishes whatever built – but only after the Windows tests passed. A platform whose build failed
     # (e.g. GitHub had no free Mac runner) keeps its previous download – the release is updated, never wiped.
     needs: [build, windows-tests-passed]
-    if: ${{ always() && needs.windows-tests-passed.result == 'success' }}
+    # main and version tags only: a test run of another branch (Actions › Run workflow) builds and tests
+    # but never replaces the downloads
+    if: ${{ always() && needs.windows-tests-passed.result == 'success' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -183,3 +183,24 @@ def test_unknown_effect_is_ignored():
     img = Image.new("RGB", (10, 10), "red")
     assert effects.apply(img, "nope") is img
     assert effects.label("nope") == effects.label(None) == "ללא אפקט"
+
+
+@needs_detector
+def test_warm_up_loads_the_model_in_the_background():
+    t = faces.warm_up()
+    assert t is not None
+    t.join(30)
+    assert faces.available() and faces._det is not None
+
+
+def test_a_model_that_does_not_load_turns_detection_off(monkeypatch):
+    """A broken OpenCV / model on some PC: no crash, no error per photo – no faces, crop centred as before."""
+    monkeypatch.setattr(faces, "_available", True)
+    monkeypatch.setattr(faces, "_det", None)
+
+    def broken():
+        raise RuntimeError("DLL load failed")
+    monkeypatch.setattr(faces, "_detector", broken)
+    assert faces.detect(_face()) == ()
+    assert faces.available() is False
+    monkeypatch.setattr(faces, "_available", None)       # the next test checks again
