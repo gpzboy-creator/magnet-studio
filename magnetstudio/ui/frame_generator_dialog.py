@@ -81,8 +81,8 @@ class FrameGeneratorDialog(QDialog):
             self.slots.addItem(f"{n} {'חלון' if n == 1 else 'חלונות'}", n)
 
         cloud_ok = bool(self.api_key) and HAS_GENAI and HAS_PYDANTIC
-        self.use_ai = QCheckBox("עיצוב חכם עם Gemini (Structured Output)")
-        self.use_art = QCheckBox("רקע אמנותי AI (Gemini Image) + Alpha Hole Punch")
+        self.use_ai = QCheckBox("עיצוב חכם ב-AI (Gemini)")
+        self.use_art = QCheckBox("רקע אמנותי ב-AI (Gemini) עם חלון שקוף לתמונה")
         for cb in (self.use_ai, self.use_art):
             cb.setChecked(cloud_ok)
             cb.setEnabled(cloud_ok)
@@ -91,7 +91,7 @@ class FrameGeneratorDialog(QDialog):
         elif not HAS_GENAI:
             mode = "🔌 מצב אופליין – google-genai לא מותקן (pip install google-genai)"
         else:
-            mode = "🔌 מצב אופליין – אין GEMINI_API_KEY (הגדרות ⚙ בחלון הראשי)"
+            mode = "🔌 מצב אופליין – אין מפתח Gemini (מכניסים אותו בהגדרות ⚙ בחלון הראשי)"
         self.mode_label = QLabel(mode)
         self.mode_label.setStyleSheet("color:#666;")
 

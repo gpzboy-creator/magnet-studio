@@ -36,7 +36,7 @@ class SettingsDialog(QDialog):
         for key, label in PRESET_LABELS.items():
             self.preset.addItem(label, key)
         self.preset.setCurrentIndex(max(0, self.preset.findData(settings.get("enhance_preset"))))
-        form.addRow("פריסט מקומי (LUT)", self.preset)
+        form.addRow("פריסט שיפור מקומי", self.preset)
 
         self.credit = QLineEdit(settings.get("photographer_credit", ""))
         self.credit.setPlaceholderText("שם | טלפון – מופיע אנכית בצד המסגרת")
@@ -54,14 +54,14 @@ class SettingsDialog(QDialog):
         self._initial_key = secrets.get_secret(secrets.GEMINI_KEY) or settings.get("gemini_api_key", "")
         self.key = QLineEdit(self._initial_key)
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key.setPlaceholderText("GEMINI_API_KEY (או משתנה סביבה)")
+        self.key.setPlaceholderText("מפתח Gemini (או משתנה הסביבה GEMINI_API_KEY)")
         self.key.setToolTip("נשמר במחזיק המפתחות של מערכת ההפעלה" if secrets.keyring_available()
                             else "אין מחזיק מפתחות זמין – נשמר בקובץ ההגדרות")
         form.addRow("מפתח API", self.key)
 
         self.model = QLineEdit(settings.get("gemini_model") or DEFAULT_GEMINI_MODEL)
         form.addRow("מודל", self.model)
-        form.addRow(QLabel("אם אין אינטרנט או שהענן נכשל – המערכת עוברת אוטומטית ל-LUT המקומי.\n"
+        form.addRow(QLabel("אם אין אינטרנט או שהענן נכשל – המערכת עוברת אוטומטית לשיפור המקומי.\n"
                            "סגנון ענן מוסיף כמה שניות לכל תמונה."))
 
         from magnetstudio.core.applog import log_file

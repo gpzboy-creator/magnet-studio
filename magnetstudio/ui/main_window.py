@@ -271,7 +271,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, SmartToo
         self.size_box.setObjectName("SizeChip")
 
         self.enhance_act = QAction("✨ שיפור להדפסה", self, checkable=True)
-        self.enhance_act.setToolTip("Fast AI Enhancer – הרמת צללים ורוויה מותאמת להדפסה, לפני הלבשת המסגרת")
+        self.enhance_act.setToolTip("שיפור מהיר להדפסה – הרמת צללים ורוויה מותאמת למדפסת, לפני הלבשת המסגרת")
         self.enhance_act.setChecked(bool(self.settings.get("enhance")))
         self.enhance_act.toggled.connect(self._toggle_enhance)
         enhance_btn = QToolButton()
@@ -299,7 +299,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, SmartToo
         self.live_btn.setProperty("chip", True)
         self.live_btn.setCheckable(True)
         self.live_btn.setChecked(bool(self.settings.get("show_live_queue", False)))
-        self.live_btn.setToolTip("תור הדפסה חי + Hot Folder (מקלדת: רווח מדפיס, ↑/↓ בחירה)")
+        self.live_btn.setToolTip("תור הדפסה חי + תיקייה במעקב (מקלדת: רווח מדפיס, ↑/↓ בחירה)")
         self.live_btn.toggled.connect(self._toggle_live_panel)
 
         upload = QPushButton("📂  העלאת תמונות")
@@ -604,7 +604,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, SmartToo
     # ================================================================ grid / thumbnails
     def _open_photo(self, star: bool = False) -> None:
         """Upload photos. star=True (from the enlargements screen): they also go to the enlargements."""
-        files, _ = QFileDialog.getOpenFileNames(self, "בחר תמונות", "", "Images (*.jpg *.jpeg *.png *.webp)")
+        files, _ = QFileDialog.getOpenFileNames(self, "בחר תמונות", "", "תמונות (*.jpg *.jpeg *.png *.webp)")
         self._add_files(files, "manual", star=star)
         if files:
             self.toast.show_message(f"הועלו {len(files)} תמונות" + (" להגדלות" if star else ""), "success", 2500)
@@ -1354,11 +1354,11 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, SmartToo
         folder = self.settings.get("watch_folder", "")
         if ok:
             self.statusBar().showMessage(f"מאזין לתיקייה: {folder}")
-            self.toast.show_message("✓ תיקיית ה-Hot Folder זמינה שוב – ממשיך לקלוט תמונות", "success", 5000)
+            self.toast.show_message("✓ התיקייה במעקב זמינה שוב – ממשיך לקלוט תמונות", "success", 5000)
         else:
-            self.toast.show_message(f"⚠ תיקיית ה-Hot Folder לא זמינה: {folder} – בדקו את הכונן / הרשת",
+            self.toast.show_message(f"⚠ התיקייה במעקב לא זמינה: {folder} – בדקו את הכונן / הרשת",
                                     "error", 12000)
-            self.statusBar().showMessage("Hot Folder: התיקייה לא זמינה – ממתין שתחזור", 0)
+            self.statusBar().showMessage("תיקייה במעקב: התיקייה לא זמינה – ממתין שתחזור", 0)
 
     def _on_new_photo(self, path: str) -> None:
         item = self.add_photo(path, "hot")
@@ -1377,7 +1377,7 @@ class MainWindow(EnlargementsMixin, PrintGuardsMixin, FrameChoiceMixin, SmartToo
                    and it.ever_printed == 0 and self.grid.cards[i].copies() > 0]
         waiting = sum(n for _, n in pending)
         if waiting < per:
-            self.statusBar().showMessage(f"Hot Folder: {waiting}/{per} מגנטים לדף הבא", 4000)
+            self.statusBar().showMessage(f"תיקייה במעקב: {ltr(f'{waiting}/{per}')} מגנטים לדף הבא", 4000)
             return
         ids = [i for i, _ in pending]
         self.queue.submit(self._make_job([self.queue.items[i].path for i in ids], [n for _, n in pending],

@@ -359,7 +359,7 @@ class FontPicker(QComboBox):
         self.addItem("(ברירת מחדל)", "")
         custom = font_registry.custom_font_families()
         if custom:
-            self._header("— גופנים מותאמים (assets/fonts) —")
+            self._header("— הגופנים שהוספת —")
             for fam in custom:
                 self.addItem("★ " + fam, fam)
                 self.setItemData(self.count() - 1, QFont(font_registry.qt_family(fam), 11),
@@ -488,7 +488,7 @@ class PropertiesPanel(QScrollArea):
         name = QLineEdit(t.name)
         name.textChanged.connect(lambda v: setattr(t, "name", v))
         form.addRow("שם תבנית", name)
-        form.addRow("גודל", QLabel(f"{t.canvas.width} x {t.canvas.height} px @ 300 DPI"))
+        form.addRow("גודל", QLabel(f"{t.canvas.width} × {t.canvas.height} פיקסלים (300 DPI)"))
         bg = ColorButton(t.canvas.bg_color)
         bg.changed.connect(self.designer.set_background)
         form.addRow("רקע", bg)
@@ -508,7 +508,7 @@ class PropertiesPanel(QScrollArea):
         form.addRow("גופן", self.font_picker)
 
         add_font = QPushButton("➕ הוסף גופן מהמחשב…")
-        add_font.setToolTip("מעתיק TTF/OTF לתיקיית assets/fonts ומוסיף אותו מיד לרשימה")
+        add_font.setToolTip("מעתיק קובץ גופן (TTF / OTF) לתיקיית הגופנים שלך ומוסיף אותו מיד לרשימה")
         add_font.clicked.connect(self._add_font_from_disk)
         form.addRow("", add_font)
         if L.font_path:
@@ -586,7 +586,7 @@ class PropertiesPanel(QScrollArea):
 
     def _add_font_from_disk(self, path: str | None = None):
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(self, "בחר קובץ גופן", "", "Fonts (*.ttf *.otf)")
+            path, _ = QFileDialog.getOpenFileName(self, "בחר קובץ גופן", "", "גופנים (*.ttf *.otf)")
         if not path:
             return None
         try:
@@ -599,7 +599,7 @@ class PropertiesPanel(QScrollArea):
         if self.item is not None and self.item.kind == "text":
             self._set_font_family(family)
             self.font_picker.set_family(family)
-        self.designer.statusBar().showMessage(f"הגופן '{family}' נוסף ל-assets/fonts", 5000)
+        self.designer.statusBar().showMessage(f"הגופן '{family}' נוסף לגופנים שלך", 5000)
         return family
 
     def refresh_geometry(self):
@@ -853,7 +853,7 @@ class TemplateDesigner(QMainWindow):
         self.mark_dirty()
 
     def add_graphic(self):
-        path, _ = QFileDialog.getOpenFileName(self, "בחר PNG", "", "Images (*.png *.webp)")
+        path, _ = QFileDialog.getOpenFileName(self, "בחר PNG", "", "תמונות (*.png *.webp)")
         if path:
             self.add_graphic_from(path)
 
@@ -943,7 +943,7 @@ class TemplateDesigner(QMainWindow):
         self.mark_dirty()
 
     def load_sample(self):
-        path, _ = QFileDialog.getOpenFileName(self, "תמונת דוגמה", "", "Images (*.jpg *.jpeg *.png *.webp)")
+        path, _ = QFileDialog.getOpenFileName(self, "תמונת דוגמה", "", "תמונות (*.jpg *.jpeg *.png *.webp)")
         if path:
             self.set_sample_image(load_image(path))
 
@@ -988,7 +988,7 @@ class TemplateDesigner(QMainWindow):
             # saving it is "save as" into the user's templates folder
             if self.path is None or _is_bundled(self.path):
                 chosen, _ = QFileDialog.getSaveFileName(self, "שמור תבנית", str(self._default_path(".json")),
-                                                        "Template (*.json)")
+                                                        "תבנית (*.json)")
                 if not chosen:
                     return None
                 path = chosen
@@ -1011,7 +1011,7 @@ class TemplateDesigner(QMainWindow):
     def export_png(self, path: str | Path | None = None) -> Path | None:
         if path is None:
             chosen, _ = QFileDialog.getSaveFileName(self, "ייצא מסגרת", str(self._default_path(".png")),
-                                                    "PNG (*.png)")
+                                                    "תמונת PNG (*.png)")
             if not chosen:
                 return None
             path = chosen
@@ -1071,7 +1071,7 @@ class TemplateDesigner(QMainWindow):
     def open_template(self):
         if not self._confirm_discard():
             return
-        path, _ = QFileDialog.getOpenFileName(self, "פתח תבנית", str(paths.user_templates_dir()), "Template (*.json)")
+        path, _ = QFileDialog.getOpenFileName(self, "פתח תבנית", str(paths.user_templates_dir()), "תבנית (*.json)")
         if path:
             self._set_frame(load_frame(path))
             self.path = Path(path)

@@ -163,7 +163,7 @@ class FrameChoiceMixin:
         """Upload a PNG frame. Its real orientation decides where it goes (a landscape file chosen with the
         "portrait" chip is the landscape frame); the other orientation is filled by the same design if one is
         found – in the frames folder or next to the chosen file."""
-        path, _ = QFileDialog.getOpenFileName(self, "בחר מסגרת PNG (שקופה, בגודל המגנט)", "", "PNG (*.png)")
+        path, _ = QFileDialog.getOpenFileName(self, "בחר מסגרת PNG (שקופה, בגודל המגנט)", "", "מסגרת PNG (*.png)")
         self._update_frame_chips()            # undo the checkable toggle if cancelled
         if not path:
             return

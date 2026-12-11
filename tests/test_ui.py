@@ -128,7 +128,7 @@ def _run() -> int:
     bad = tmp / "broken.jpg"
     bad.write_bytes(b"nope")
     bad_item = win.add_photo(str(bad), "drop", select=False)
-    check(qp.cards[bad_item.id].thumb_label.text() == "IMG", "broken file → IMG placeholder thumbnail")
+    check(qp.cards[bad_item.id].thumb_label.text() == "🖼", "broken file → placeholder thumbnail")
     win._print_item(bad_item.id)
     wait_until(lambda: bad_item.stage == Stage.FAILED)
     check(qp.cards[bad_item.id].status == QueueItemStatus.FAILED, f"broken file → FAILED ({bad_item.error})")

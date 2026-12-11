@@ -53,9 +53,9 @@ class EnlargeView(QWidget):
         self.border_box = QSpinBox()
         self.border_box.setRange(0, 150)
         self.border_box.setSingleStep(6)
-        self.border_box.setSuffix(" px")
+        self.border_box.setSuffix(" פיקסלים")
         self.border_box.setValue(int(border_px))
-        self.border_box.setToolTip("שוליים לבנים סביב ההגדלה (ב-300 DPI: 12 px ≈ 1 מ\"מ). 0 = בלי שוליים.\n"
+        self.border_box.setToolTip("שוליים לבנים סביב ההגדלה (ב-300 DPI: 12 פיקסלים ≈ 1 מ\"מ). 0 = בלי שוליים.\n"
                                    "עם מסגרת: השוליים המינימליים סביב המגנט המוגדל")
 
         self.frame_box = QComboBox()

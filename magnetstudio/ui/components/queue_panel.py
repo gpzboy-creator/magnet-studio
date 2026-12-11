@@ -146,7 +146,7 @@ class QueueCardWidget(QFrame):
         info_layout.setSpacing(4)
         info_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
-        file_name = Path(self.photo_path).name if self.photo_path else f"Job #{self.job_id}"
+        file_name = Path(self.photo_path).name if self.photo_path else f"עבודה {self.job_id}"
         self.title_lbl = QLabel(file_name)
         # [MagnetStudio] app font (Hebrew-capable Heebo) instead of a hard-coded "Arial"
         title_font = QFont(self.font())
@@ -221,7 +221,7 @@ class QueueCardWidget(QFrame):
     def _load_thumbnail(self) -> None:
         """Placeholder until the grid's renderer sends the finished magnet (set_thumb) – nothing is decoded
         here, on the GUI thread."""
-        self.thumb_label.setText("IMG")
+        self.thumb_label.setText("🖼")
         self.thumb_label.setStyleSheet(f"color: {ThemeColors.TEXT_MUTED}; font-weight: bold;")
 
     def set_thumb(self, img: QImage) -> None:
@@ -260,7 +260,7 @@ class QueueCardWidget(QFrame):
         else:
             self._blink.stop()
             self.setStyleSheet("")
-            self.title_lbl.setText(Path(self.photo_path).name if self.photo_path else f"Job #{self.job_id}")
+            self.title_lbl.setText(Path(self.photo_path).name if self.photo_path else f"עבודה {self.job_id}")
             self.title_lbl.setStyleSheet(f"color: {ThemeColors.TEXT_PRIMARY};")
             self.update_status(self.status)
             self.set_printed(self.printed)
@@ -342,14 +342,14 @@ class QueuePanel(QWidget):
         self.folder_chip.setProperty("class", "card")
         self.folder_chip.setFixedHeight(54)
         self.folder_chip.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.folder_chip.setToolTip("לחץ להפעלה / כיבוי של Hot Folder")
+        self.folder_chip.setToolTip("לחצו להפעלה / כיבוי של התיקייה במעקב")
         self.folder_chip.installEventFilter(self)
         f_layout = QHBoxLayout(self.folder_chip)
         f_layout.setContentsMargins(14, 6, 14, 6)
 
         self.pulse_dot = QLabel("⚡")
         self.pulse_dot.setStyleSheet(f"color: {ThemeColors.TEXT_MUTED}; font-size: 14px;")
-        self.folder_title = QLabel("HOT FOLDER")
+        self.folder_title = QLabel("תיקייה במעקב")
         self.folder_title.setStyleSheet(f"color: {ThemeColors.TEXT_MUTED}; font-size: 10px; font-weight: bold;")
         self.folder_value = QLabel("כבוי")  # Inactive
         self.folder_value.setStyleSheet(f"color: {ThemeColors.TEXT_PRIMARY}; font-size: 12px; font-weight: bold;")
@@ -583,7 +583,7 @@ class QueuePanel(QWidget):
     def set_hot_folder(self, folder_path: str, active: bool = True) -> None:
         folder_name = Path(folder_path).name or folder_path
         self.folder_value.setText(f"מאזין: {folder_name}" if active else "כבוי")  # Watching / Inactive
-        self.folder_chip.setToolTip(f"מאזין לתיקייה: {folder_path}" if active else "לחץ להפעלת Hot Folder")
+        self.folder_chip.setToolTip(f"מאזין לתיקייה: {folder_path}" if active else "לחצו להפעלת התיקייה במעקב")
         if not active:
             self.timer.stop()
             self.pulse_dot.setStyleSheet(f"color: {ThemeColors.TEXT_MUTED}; font-size: 14px;")
