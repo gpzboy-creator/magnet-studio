@@ -228,12 +228,12 @@ python packaging/build.py                               # → dist/MagnetStudio/
 `MAGNETSTUDIO_LOG_DIR` · `GEMINI_API_KEY` · `QT_QPA_PLATFORM=offscreen` (בלי מסך) ·
 `MAGNETSTUDIO_NO_SYSTEM_PRINTERS=1` (רק "שמירה ל-PDF"; הבדיקות תמיד – מדפסת ברירת מחדל ב-CI נתקעת על דיאלוג).
 
-## סטטוס ומה הלאה (עודכן 11.12.2026)
+## סטטוס ומה הלאה (עודכן 16.12.2026)
 **נעשה:** שלד, גדלים, פריסת A4, הדפסה (טרמי/A4/PDF), Hot Folder, תבניות + עורך + מחולל (אופליין + Gemini),
 גופנים עבריים, Fast Enhancer, ממשק כהה, סגנון מגנטים ישראלי (אנכי+אופקי), הגנת הדפסה חוזרת.
 **סקירת ארכיטקטורה – כל 6 השלבים הושלמו** (פירוט ביומן): שמירה מיידית + לוג · חבילה + pytest ·
 פיצול המחולל · תיקיות משתמש + keychain + core בלי Qt + PyInstaller · PrintQueueController.
-109 בדיקות עוברות (Linux; CI – Windows ו-Mac) ב-main; 146 בענף `next`. גרסה **1.0.0b1** – לבדיקת שטח (b2 בענף `next`). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
+146 בדיקות עוברות (Linux; CI – Windows ו-Mac). גרסה **1.0.0b2** – לבדיקת שטח (ב-"latest" מ-16.12). הקוד בריפו הפרטי `gpzboy-creator/magnet-studio` (ענף `main`).
 **הורדה (נבנית אוטומטית בכל push):** https://github.com/gpzboy-creator/magnet-studio/releases/tag/latest
 **תצוגה חיה בדפדפן (בדיקת כל שינוי, בלי התקנה):** https://codespaces.new/gpzboy-creator/magnet-studio?quickstart=1
   (`.devcontainer/` – Xvfb + openbox + x11vnc + noVNC; `live.py` מושך מ-GitHub כל 20 ש' ומפעיל מחדש;
@@ -292,7 +292,8 @@ OpenCV (`opencv-python-headless` 4.13 – macOS 13+; 5.x דורש macOS 15) + nu
 במתקין. ⚠ ב-`build.yml` ה-release רץ רק מ-main / tag – כדי לבדוק ענף: Actions › Build app › Run workflow על `next`.
 CI של הענף ירוק (Windows: מתקין + בדיקות; Mac: DMG + בדיקות). **לפני מיזוג ל-main:** לשאול את שחר (מיזוג = "latest"
 מתחלף, באמצע בדיקת השטח של b1). אחרי מיזוג: לעדכן את `docs/FIELD-TEST.md` בבדיקות ל-🙂 / 🎭 / ⚡.
-**16.12:** שחר הוריד את b2 מה-Artifacts של ריצת ה-CI (48794814548, נמחקים ב-25.12) ובודק אצלו. עוד לא פורסם ב-"latest".
+**16.12:** שחר לא מצא את ה-Artifacts → אישר לפרסם: `next` מוזג ל-main → **1.0.0b2 = "latest"**. `docs/FIELD-TEST.md` עודכן
+(סעיף 3א). הענף `next` נשאר לעבודה הבאה (או למחוק). שחר בודק את b2 עכשיו.
 
 **⏸ החלטה פתוחה – "גרסה בסיסית, יציבה וחזקה" (שחר, 2.12 – "נחזור אליה אחר כך"):**
 הבסיס נשאר תמיד: תמונות → מסגרת → הדפסת דף 15x20 במדפסת המגנטים, סימון "הודפס", תאריך אירוע.
